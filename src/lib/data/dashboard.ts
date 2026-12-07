@@ -20,6 +20,21 @@ const num = (v: unknown): number | null => (v === null || v === undefined ? null
 export async function getDashboard(dataset: Dataset, today: string): Promise<DashboardSnapshot> {
   const supabase = getSupabase();
 
+  // Data yang tidak bergantung pada tanggal: mulai diambil sekarang, bersamaan dengan tanggal data terakhir.
+  const independent = Promise.all([
+    supabase.from("menus").select("id, name").eq("is_active", true).order("sort_order").order("name"),
+    supabase
+      .from("ingredients")
+      .select("id, name, unit, is_chicken, pieces_per_kg")
+      .eq("is_active", true)
+      .order("name"),
+    getRecipes(),
+    getSettings(),
+    getLatestForecast(dataset),
+  ]);
+  // Ditangani di `await` di bawah; ini hanya mencegah peringatan "unhandled rejection" bila query tanggal gagal duluan.
+  independent.catch(() => {});
+
   // Tanggal data terakhir menentukan jendela baca (data bisa berakhir beberapa hari lalu).
   const last = await supabase
     .from("daily_sales")
@@ -34,16 +49,7 @@ export async function getDashboard(dataset: Dataset, today: string): Promise<Das
   const salesFrom = addDays(anchor, -(SALES_DAYS - 1));
   const stockFrom = addDays(anchor < today ? anchor : today, -(STOCK_DAYS - 1));
 
-  const [menus, ingredients, recipes, settings, forecast, sales, closed, stock, waste] = await Promise.all([
-    supabase.from("menus").select("id, name").eq("is_active", true).order("sort_order").order("name"),
-    supabase
-      .from("ingredients")
-      .select("id, name, unit, is_chicken, pieces_per_kg")
-      .eq("is_active", true)
-      .order("name"),
-    getRecipes(),
-    getSettings(),
-    getLatestForecast(dataset),
+  const [sales, closed, stock, waste] = await Promise.all([
     selectAll<{ sale_date: string; menu_id: string; qty: number }>((from, to) =>
       supabase
         .from("daily_sales")
@@ -81,6 +87,7 @@ export async function getDashboard(dataset: Dataset, today: string): Promise<Das
     ),
     getWasteFacts(dataset, addDays(stockFrom, -7), today),
   ]);
+  const [menus, ingredients, recipes, settings, forecast] = await independent;
   if (menus.error) throw menus.error;
   if (ingredients.error) throw ingredients.error;
   if (closed.error) throw closed.error;

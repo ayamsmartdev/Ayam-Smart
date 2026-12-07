@@ -73,29 +73,28 @@ const num = (v: unknown): number | null => (v === null || v === undefined ? null
 /** Bahan stok aktif + resepnya + rata-rata potong/kg 14 hari sampai `date`. */
 export async function getStockIngredients(date: string): Promise<StockIngredient[]> {
   const supabase = getSupabase();
-  const ingredients = await supabase
-    .from("ingredients")
-    .select("id, name, pieces_per_kg")
-    .eq("is_chicken", true)
-    .eq("is_active", true)
-    .order("name", { ascending: true });
-  if (ingredients.error) throw ingredients.error;
-  const list = ingredients.data ?? [];
-  if (list.length === 0) return [];
-
-  const ids = list.map((i) => i.id as string);
-  const [recipes, purchases] = await Promise.all([
-    supabase.from("menu_ingredients").select("menu_id, ingredient_id, qty_per_portion").in("ingredient_id", ids),
+  // Tiga query sekaligus; resep & belanja milik bahan lain disaring di bawah (datanya kecil).
+  const [ingredients, recipes, purchases] = await Promise.all([
+    supabase
+      .from("ingredients")
+      .select("id, name, pieces_per_kg")
+      .eq("is_chicken", true)
+      .eq("is_active", true)
+      .order("name", { ascending: true }),
+    supabase.from("menu_ingredients").select("menu_id, ingredient_id, qty_per_portion").limit(5000),
     supabase
       .from("daily_stock")
       .select("ingredient_id, bought_kg, bought_pieces")
       .eq("dataset", DATASET)
-      .in("ingredient_id", ids)
       .gte("stock_date", addDays(date, -(PIECES_PER_KG_WINDOW_DAYS - 1)))
-      .lte("stock_date", date),
+      .lte("stock_date", date)
+      .limit(5000),
   ]);
+  if (ingredients.error) throw ingredients.error;
   if (recipes.error) throw recipes.error;
   if (purchases.error) throw purchases.error;
+  const list = ingredients.data ?? [];
+  if (list.length === 0) return [];
 
   return list.map((i) => ({
     id: i.id as string,

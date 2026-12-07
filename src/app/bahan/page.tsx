@@ -37,8 +37,8 @@ export default async function BahanPage({ searchParams }: PageProps<"/bahan">) {
   const today = todayWIB();
   const { tanggal } = await searchParams;
   const stockDate = parseRekapDate(tanggal, today) ?? today;
-  const [page, pinOk] = await Promise.all([loadDashboardPage(today), isPinVerified()]);
-  const stock = pinOk ? await loadStock(stockDate) : null;
+  const pinOk = await isPinVerified();
+  const [page, stock] = await Promise.all([loadDashboardPage(today), pinOk ? loadStock(stockDate) : Promise.resolve(null)]);
   const header = <PageHeader title="Bahan" subtitle="Rekomendasi beli dan catatan stok ayam" />;
   if (!page) {
     return (

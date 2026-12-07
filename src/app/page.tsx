@@ -1,4 +1,4 @@
-import { SalesChart } from "@/components/charts/sales-chart";
+import { SalesChartLazy } from "@/components/charts/sales-chart-lazy";
 import { DatabaseDown } from "@/components/dataset/database-down";
 import { ForecastNotice } from "@/components/dataset/forecast-notice";
 import { RecalculateButton } from "@/components/dataset/recalculate-button";
@@ -105,7 +105,7 @@ export default async function BerandaPage() {
               <PanelTitle id="chart-title" className="mb-3">
                 Penjualan dan prediksi (semua kategori)
               </PanelTitle>
-              <SalesChart data={s.chart} showBand={false} />
+              <SalesChartLazy data={s.chart} showBand={false} />
             </Panel>
           </div>
 

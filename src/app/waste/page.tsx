@@ -17,10 +17,10 @@ const CHART_DAYS = 14;
 
 async function load(today: string) {
   const { from, to } = wasteWindow(today);
-  const options = await getWasteOptions();
-  const [rows, recipes, sales] = await Promise.all([
-    getWasteRows(DATASET, from, to, options),
-    getRecipes(),
+  // Resep & penjualan 7 hari tidak bergantung pada daftar item → mulai sekarang, bersamaan.
+  // Promise.resolve menjalankan query Supabase saat itu juga (query builder baru jalan saat di-then).
+  const recipesP = getRecipes();
+  const salesP = Promise.resolve(
     getSupabase()
       .from("daily_sales")
       .select("sale_date, menu_id, qty")
@@ -28,6 +28,15 @@ async function load(today: string) {
       .gte("sale_date", addDays(today, -6))
       .lte("sale_date", today)
       .limit(1000),
+  );
+  // Ditangani di `await` di bawah; mencegah peringatan "unhandled rejection" bila query lain gagal duluan.
+  recipesP.catch(() => {});
+  salesP.catch(() => {});
+  const options = await getWasteOptions();
+  const [rows, recipes, sales] = await Promise.all([
+    getWasteRows(DATASET, from, to, options),
+    recipesP,
+    salesP,
   ]);
   if (sales.error) throw sales.error;
   const summary = chickenWasteSummary({

@@ -1,30 +1,28 @@
 import { DatabaseDown } from "@/components/dataset/database-down";
-import { DatasetBar } from "@/components/dataset/dataset-bar";
 import { ForecastNotice } from "@/components/dataset/forecast-notice";
 import { RecalculateButton } from "@/components/dataset/recalculate-button";
 import { LinkButton } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel } from "@/components/ui/panel";
 import { loadDashboardPage } from "@/lib/data/dashboard";
-import { getRekap, getStockIngredients, LIVE, parseRekapDate } from "@/lib/data/rekap";
+import { DATASET, getRekap, getStockIngredients, parseRekapDate } from "@/lib/data/rekap";
 import { getWasteFacts } from "@/lib/data/waste";
 import { formatDayLong, formatDayMonth, relativeDayLabel, todayWIB } from "@/lib/date";
-import { LIVE_MIN_DAYS } from "@/lib/dataset";
 import { isPinVerified } from "@/lib/pin";
 import { chickenWasteByDate } from "@/lib/waste";
 import { NeedsView } from "./needs-view";
 import { StockSection } from "./stock-section";
 
-// Membaca cookie mode data + database → selalu dirender saat dibuka (D-19, D-32).
+// Membaca database → selalu dirender saat dibuka (D-19).
 export const dynamic = "force-dynamic";
 
-/** Data kartu stok (selalu `live`); null jika database tidak terjangkau. */
+/** Data kartu stok (dataset aktif, D-37); null jika database tidak terjangkau. */
 async function loadStock(date: string) {
   try {
     const [ingredients, rekap, waste] = await Promise.all([
       getStockIngredients(date),
       getRekap(date),
-      getWasteFacts(LIVE, date, date),
+      getWasteFacts(DATASET, date, date),
     ]);
     const wasteByIngredient = Object.fromEntries(
       ingredients.map((i) => [i.id, chickenWasteByDate(waste, i.id, i.qtyPerPortionByMenu).get(date) ?? 0]),
@@ -50,7 +48,7 @@ export default async function BahanPage({ searchParams }: PageProps<"/bahan">) {
       </>
     );
   }
-  const { choice, snapshot: s } = page;
+  const { snapshot: s } = page;
   const hasNeeds = s.focusDate !== null && s.needs.focus.length > 0;
 
   return (
@@ -64,12 +62,6 @@ export default async function BahanPage({ searchParams }: PageProps<"/bahan">) {
               Catat stok ↓
             </a>
           </div>
-          <DatasetBar
-            dataset={choice.dataset}
-            auto={choice.auto}
-            liveDays={choice.liveDays}
-            liveMinDays={LIVE_MIN_DAYS}
-          />
           {hasNeeds ? (
             <div className="space-y-4">
               <NeedsView
@@ -99,7 +91,7 @@ export default async function BahanPage({ searchParams }: PageProps<"/bahan">) {
               </p>
               {s.lastDataDate !== null ? (
                 <div className="mt-4 space-y-3">
-                  <RecalculateButton dataset={choice.dataset} returnTo="/bahan" label="Hitung prediksi" />
+                  <RecalculateButton returnTo="/bahan" label="Hitung prediksi" />
                   <ForecastNotice s={s} />
                 </div>
               ) : null}

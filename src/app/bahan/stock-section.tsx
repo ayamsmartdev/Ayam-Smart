@@ -6,7 +6,6 @@ import { useState, useTransition } from "react";
 import { saveStock } from "@/actions/rekap";
 import { ChevronLeftIcon, ChevronRightIcon } from "@/components/icons";
 import { useLeaveGuard } from "@/components/hooks/use-leave-guard";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Toast } from "@/components/ui/toast";
@@ -44,7 +43,7 @@ function initialDraft(v: StockValues | undefined): StockDraft {
 
 /**
  * Catat stok ayam (D-29) di halaman Bahan: belanja (kg + potong opsional) kapan saja, sisa freezer saat tutup.
- * Selalu data warung (`live`). Porsi terjual dibaca dari rekap yang sudah tersimpan untuk menghitung selisih.
+ * Dataset aktif (D-37). Porsi terjual dibaca dari rekap yang sudah tersimpan untuk menghitung selisih.
  */
 export function StockSection({
   ingredients,
@@ -135,10 +134,6 @@ export function StockSection({
         <h2 id="stok-title" className="text-[17px] font-semibold tracking-tight">
           Catat stok ayam
         </h2>
-        <Badge tone="daun">
-          <span className="size-1.5 rounded-full bg-daun-600" aria-hidden="true" />
-          Data warung
-        </Badge>
       </div>
 
       <div className="glass flex items-center justify-between gap-2 rounded-panel p-2">

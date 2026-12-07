@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { LIVE, parseRekapDate } from "@/lib/data/rekap";
+import { DATASET, parseRekapDate } from "@/lib/data/rekap";
 import { getWasteOptions } from "@/lib/data/waste";
 import { isPinVerified } from "@/lib/pin";
 import { getSupabase } from "@/lib/supabase-server";
@@ -45,13 +45,13 @@ async function prepare(raw: unknown) {
   };
 }
 
-/** Catat food waste baru (data warung). */
+/** Catat food waste baru (dataset aktif, D-37). */
 export async function addWaste(raw: unknown): Promise<WasteActionResult> {
   if (!(await isPinVerified())) return NEED_PIN;
   try {
     const p = await prepare(raw);
     if (!p.ok) return p;
-    const { error } = await getSupabase().from("food_waste").insert({ dataset: LIVE, ...p.row });
+    const { error } = await getSupabase().from("food_waste").insert({ dataset: DATASET, ...p.row });
     if (error) throw error;
     refresh();
     return { ok: true, message: `Tercatat: ${p.label}.` };
@@ -60,7 +60,7 @@ export async function addWaste(raw: unknown): Promise<WasteActionResult> {
   }
 }
 
-/** Ubah satu catatan waste (hanya data warung). */
+/** Ubah satu catatan waste (dataset aktif). */
 export async function updateWaste(id: unknown, raw: unknown): Promise<WasteActionResult> {
   if (!(await isPinVerified())) return NEED_PIN;
   if (!Number.isInteger(id) || (id as number) <= 0) return { ok: false, error: "Catatan tidak dikenal." };
@@ -71,7 +71,7 @@ export async function updateWaste(id: unknown, raw: unknown): Promise<WasteActio
       .from("food_waste")
       .update(p.row)
       .eq("id", id as number)
-      .eq("dataset", LIVE)
+      .eq("dataset", DATASET)
       .select("id");
     if (error) throw error;
     if (!data?.length) return { ok: false, error: "Catatan sudah tidak ada. Muat ulang halaman." };
@@ -82,7 +82,7 @@ export async function updateWaste(id: unknown, raw: unknown): Promise<WasteActio
   }
 }
 
-/** Hapus satu catatan waste (hanya data warung). */
+/** Hapus satu catatan waste (dataset aktif). */
 export async function deleteWaste(id: unknown): Promise<WasteActionResult> {
   if (!(await isPinVerified())) return NEED_PIN;
   if (!Number.isInteger(id) || (id as number) <= 0) return { ok: false, error: "Catatan tidak dikenal." };
@@ -91,7 +91,7 @@ export async function deleteWaste(id: unknown): Promise<WasteActionResult> {
       .from("food_waste")
       .delete()
       .eq("id", id as number)
-      .eq("dataset", LIVE)
+      .eq("dataset", DATASET)
       .select("id");
     if (error) throw error;
     if (!data?.length) return { ok: false, error: "Catatan sudah tidak ada. Muat ulang halaman." };

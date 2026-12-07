@@ -238,6 +238,10 @@ def render_sql(data: DemoData, params: dict | None = None) -> str:
         f"  if not exists (select 1 from public.ingredients where lower(trim(name)) = {_q(STOCK_INGREDIENT.lower())}) then",
         f"    raise exception 'Bahan {STOCK_INGREDIENT} tidak ada.';",
         "  end if;",
+        "  if not exists (select 1 from information_schema.columns where table_schema = 'public'",
+        "                 and table_name = 'daily_stock' and column_name = 'bought_qty') then",
+        "    raise exception 'Kolom stok umum belum ada: jalankan supabase/migrations/0005_stok_umum.sql dulu.';",
+        "  end if;",
         "end $$;",
         "",
         "delete from public.daily_sales   where dataset = 'demo';",
@@ -252,8 +256,10 @@ def render_sql(data: DemoData, params: dict | None = None) -> str:
         "  ) as v(d, cat, q)",
         "  join public.menus m on lower(trim(m.name)) = lower(v.cat);",
         "",
-        "insert into public.daily_stock (dataset, stock_date, ingredient_id, bought_kg, bought_pieces, leftover_pieces)",
-        "select 'demo', v.d::date, i.id, v.kg, v.pcs, v.sisa",
+        "-- Kolom lama (bought_kg, …) + kolom stok umum 0005 (bought_qty, …) diisi sama selama masa transisi D-36.",
+        "insert into public.daily_stock (dataset, stock_date, ingredient_id, bought_kg, bought_pieces, leftover_pieces,",
+        "                                bought_qty, bought_units, leftover)",
+        "select 'demo', v.d::date, i.id, v.kg, v.pcs, v.sisa, v.kg, v.pcs, v.sisa",
         "  from (values",
         stock_values,
         "  ) as v(d, kg, pcs, sisa)",
@@ -263,7 +269,7 @@ def render_sql(data: DemoData, params: dict | None = None) -> str:
         parts += [
             "",
             "insert into public.daily_context (dataset, ctx_date, tag, note)",
-            "select 'demo', v.d::date, 'tutup', 'simulasi'",
+            "select 'demo', v.d::date, 'tutup', null",
             "  from (values",
             closed_values,
             "  ) as v(d);",
@@ -272,7 +278,7 @@ def render_sql(data: DemoData, params: dict | None = None) -> str:
         parts += [
             "",
             "insert into public.food_waste (dataset, waste_date, menu_id, qty, reason, note)",
-            "select 'demo', v.d::date, m.id, v.q, v.alasan, 'simulasi'",
+            "select 'demo', v.d::date, m.id, v.q, v.alasan, null",
             "  from (values",
             ",\n".join(
                 f"  ({_q(d.isoformat())}, {_q(n)}, {q}, {_q(r)})"
@@ -285,7 +291,7 @@ def render_sql(data: DemoData, params: dict | None = None) -> str:
         parts += [
             "",
             "insert into public.food_waste (dataset, waste_date, ingredient_id, qty, reason, note)",
-            "select 'demo', v.d::date, i.id, v.q, v.alasan, 'simulasi'",
+            "select 'demo', v.d::date, i.id, v.q, v.alasan, null",
             "  from (values",
             ",\n".join(
                 f"  ({_q(d.isoformat())}, {q}, {_q(r)})" for d, _, _, q, r in item_waste

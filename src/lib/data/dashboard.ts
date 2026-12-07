@@ -5,7 +5,7 @@ import { selectAll } from "@/lib/data/select-all";
 import { getSettings } from "@/lib/data/settings";
 import { getWasteFacts } from "@/lib/data/waste";
 import { addDays } from "@/lib/date";
-import { type Dataset, getDatasetChoice } from "@/lib/dataset";
+import { DATASET, type Dataset } from "@/lib/dataset";
 import { getLatestForecast } from "@/lib/forecast-client";
 import { getSupabase } from "@/lib/supabase-server";
 
@@ -20,7 +20,7 @@ const num = (v: unknown): number | null => (v === null || v === undefined ? null
 export async function getDashboard(dataset: Dataset, today: string): Promise<DashboardSnapshot> {
   const supabase = getSupabase();
 
-  // Tanggal data terakhir menentukan jendela baca (dataset demo bisa berakhir beberapa hari lalu).
+  // Tanggal data terakhir menentukan jendela baca (data bisa berakhir beberapa hari lalu).
   const last = await supabase
     .from("daily_sales")
     .select("sale_date")
@@ -111,12 +111,11 @@ export async function getDashboard(dataset: Dataset, today: string): Promise<Das
   });
 }
 
-/** Pilihan dataset + angka halaman; null jika database tidak terjangkau. */
+/** Angka halaman untuk dataset aktif (D-37); null jika database tidak terjangkau. */
 export async function loadDashboardPage(today: string) {
   try {
-    const choice = await getDatasetChoice();
-    const snapshot = await getDashboard(choice.dataset, today);
-    return { choice, snapshot };
+    const snapshot = await getDashboard(DATASET, today);
+    return { snapshot };
   } catch {
     return null;
   }

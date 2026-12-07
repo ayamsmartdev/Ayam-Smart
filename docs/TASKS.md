@@ -122,7 +122,8 @@
 - [ ] T-40 (F) Pendampingan & perbaikan sesuai masukan klien
 - [ ] T-41 (F) Serah terima (checklist ARCHITECTURE §10)
 - [ ] T-42 (F) Clone ke repo pribadi untuk portofolio (bersih dari secret & data klien)
-- [~] T-43 (F) Stok umum untuk berbagai jenis UMKM (D-36; permintaan klien 19 Nov). **Tahap 1/3 selesai (file siap):** migrasi 0005 (expand), `units.ts`, `inventory.ts` + uji. **Tahap 2:** Bahan (kartu stok semua item dipantau, rekomendasi dalam satuan beli) + Pengaturan item (satuan stok/beli, isi, dipantau, jenis; resep termasuk perlengkapan) + data layer & action stok pindah ke kolom baru, hapus `stock.ts`/`recommend.ts`. **Tahap 3:** Beranda/Waste/Prediksi teks netral, generator demo + contoh perlengkapan, migrasi 0006 (hapus kolom lama), docs §5/§7
+- [x] T-44 (F) Satu dataset aktif (D-37): hapus pilihan Simulasi/Data warung & semua label simulasi; semua halaman baca/tulis dataset aktif (`APP_DATASET`, bawaan `demo`); generator menulis kolom stok 0005 + catatan kosong — file siap
+- [~] T-43 (F) Stok umum untuk berbagai jenis UMKM (D-36; permintaan klien 19 Nov). **Tahap 1/3 selesai (`2d827b6`):** migrasi 0005 (expand), `units.ts`, `inventory.ts` + uji. **Tahap 2:** Bahan (kartu stok semua item dipantau, rekomendasi dalam satuan beli) + Pengaturan item (satuan stok/beli, isi, dipantau, jenis; resep termasuk perlengkapan) + data layer & action stok pindah ke kolom baru, hapus `stock.ts`/`recommend.ts`. **Tahap 3:** Beranda/Waste/Prediksi teks netral, generator demo + contoh perlengkapan, migrasi 0006 (hapus kolom lama), docs §5/§7
 
 ---
 
@@ -174,3 +175,4 @@
 - 2026-10-25 — D-34 di-push `584777c`. Logo klien diterima: ikon ayam sirkuit dipisah dari tulisan (segmentasi warna), dipasang di header/sidebar + favicon/ikon tab/apple-icon (T-26).
 - 2026-10-26 — T-21 food waste ke database (D-35): halaman Waste live (catat/ubah/hapus, ringkasan + grafik 14 hari), ayam terbuang & "tidak tercatat" di Beranda dan kartu stok, generator demo menambah food waste. Modul pratinjau lama dihapus.
 - 2026-11-19 — Klien minta stok dibuat umum (berbagai UMKM, perlengkapan seperti styrofoam) → D-36, T-43 tahap 1/3: migrasi 0005 expand/contract (diuji di PostgreSQL 16), rumus stok umum `inventory.ts` (identik dengan rumus ayam lama di 7.000 kasus acak). Multi-tenant ditunda (keputusan Fillian). Modul pratinjau lama yang tercatat dihapus di D-35 ternyata masih ada di repo → ikut dihapus. `isi-kategori-klien.sql` & `bersihkan-data-testing.sql` ternyata ikut ter-commit sejak `94df629` → dikeluarkan dari repo.
+- 2026-12-07 — T-43 tahap 1 di-push (`2d827b6`). Klien (UMKM) belum mau mengisi data harian → aplikasi jadi prototipe dengan data contoh: D-37 / T-44 (satu dataset aktif, label simulasi dihapus, `live` tidak disentuh). Disepakati untuk tahap 2 stok: sisa boleh diisi campuran (pack + sachet) dan stok berjalan tanpa wajib hitung harian (stok opname berkala).

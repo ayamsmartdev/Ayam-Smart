@@ -27,13 +27,3 @@ export function Badge({
     />
   );
 }
-
-/** Penanda wajib untuk data simulasi (AGENTS.md §9). */
-export function SimulasiBadge({ className }: { className?: string }) {
-  return (
-    <Badge tone="kriuk" className={className} title="Angka di aplikasi ini adalah data simulasi">
-      <span className="size-1.5 rounded-full bg-kriuk-500" aria-hidden="true" />
-      Simulasi
-    </Badge>
-  );
-}

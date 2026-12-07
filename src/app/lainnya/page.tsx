@@ -1,8 +1,6 @@
 import { BasketIcon, SlidersIcon, UploadIcon } from "@/components/icons";
-import { SimulasiBadge } from "@/components/ui/badge";
 import { GroupedList, ListRow } from "@/components/ui/grouped-list";
 import { PageHeader } from "@/components/ui/page-header";
-import { Panel, PanelTitle } from "@/components/ui/panel";
 
 const iconBox = "grid size-10 place-items-center rounded-row bg-brand-50 text-brand-700";
 
@@ -32,17 +30,6 @@ export default function LainnyaPage() {
           />
         </GroupedList>
 
-        <Panel aria-labelledby="about-sim">
-          <div className="flex items-center gap-2">
-            <PanelTitle id="about-sim">Tentang data di aplikasi ini</PanelTitle>
-            <SimulasiBadge />
-          </div>
-          <p className="mt-2 max-w-prose text-[15px] leading-relaxed text-ink-soft">
-            Beranda, Prediksi, dan Bahan bisa menampilkan <strong>data warung</strong> (dari rekap harian) atau
-            <strong> simulasi</strong> (contoh untuk peragaan). Pilihannya ada di bagian atas halaman tersebut;
-            otomatis memakai data warung setelah rekap terkumpul 14 hari. Halaman Food waste masih simulasi.
-          </p>
-        </Panel>
       </div>
     </>
   );

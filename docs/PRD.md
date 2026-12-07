@@ -113,11 +113,10 @@ Penanda manual per tanggal: ramai, sepi, libur, gajian, tutup. Bisa diisi untuk 
 **Kriteria penerimaan**
 - Penanda dipakai sebagai fitur forecast jika datanya cukup, dan tampil di grafik.
 
-### F9 — Mode Demo (P1)
+### F9 — Sumber Data (P1, diubah 7 Des 2026, D-37)
 **Kriteria penerimaan**
-- Beralih antara data simulasi dan data nyata dengan satu tombol.
-- Mode simulasi selalu menampilkan label "Simulasi".
-- Data simulasi dan data nyata tidak pernah tercampur.
+- Aplikasi memakai satu dataset aktif (bawaan data contoh) untuk semua halaman, tanpa pilihan mode dan tanpa label simulasi.
+- Data contoh dan data nyata tidak pernah tercampur; ganti sumber lewat konfigurasi, bukan kode.
 
 ### F10 — PIN Akses (P1, menunggu persetujuan klien)
 **Kriteria penerimaan**
@@ -137,7 +136,7 @@ Penanda manual per tanggal: ramai, sepi, libur, gajian, tutup. Bisa diisi untuk 
 | Kinerja | Dashboard membaca hasil forecast tersimpan; tidak menunggu perhitungan saat dibuka |
 | Keandalan | Kegagalan forecast tidak menghalangi penyimpanan data |
 | Keamanan | Browser tidak mengakses database langsung; secret hanya di server; aksi tulis butuh PIN |
-| Kejujuran | Data simulasi berlabel; error forecast ditampilkan apa adanya |
+| Kejujuran | Error forecast ditampilkan apa adanya; data contoh dan data nyata tidak dicampur (D-37) |
 | Bahasa | Bahasa Indonesia, format angka dan tanggal Indonesia |
 
 ## 6. Bukan Prioritas Saat Ini (Backlog)
@@ -153,7 +152,7 @@ Bisa diangkat ke sprint jika disepakati bersama klien:
 
 - [ ] Alur input rekap → forecast terbarui → rekomendasi bahan berjalan di HP
 - [ ] Semua halaman P1 layak di 4 ukuran layar uji
-- [ ] Mode demo berisi data simulasi yang terkalibrasi dan berlabel
+- [ ] Data contoh terkalibrasi dan berakhir kemarin (dataset aktif, D-37)
 - [ ] Data nyata yang sudah terkumpul tampil di mode data nyata
 - [ ] Tidak ada error di console pada alur demo
 

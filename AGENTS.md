@@ -138,7 +138,8 @@ Detail dan alasannya ada di `docs/ARCHITECTURE.md` §11 Keputusan.
 - **Forecast dihitung saat data berubah atau tombol "Hitung ulang" ditekan**, hasilnya disimpan ke
   tabel `forecasts`. Dashboard hanya membaca hasil tersimpan, tidak pernah menunggu Python.
 - **Gagal forecast tidak boleh menggagalkan penyimpanan data.**
-- **Data simulasi dan data nyata dipisah** lewat kolom `dataset` (`'demo'` | `'live'`). Jangan pernah dicampur.
+- **Data contoh dan data nyata dipisah** lewat kolom `dataset` (`'demo'` | `'live'`). Jangan pernah dicampur.
+  Aplikasi memakai SATU dataset aktif (`src/lib/dataset.ts`, env `APP_DATASET`, bawaan `demo`, D-37) untuk baca & tulis.
 - **Semua tanggal bisnis bertipe `date` dalam zona Asia/Jakarta.**
 - **Tailwind CSS murni (v4)**, tanpa component library. Komponen buatan sendiri di `src/components/ui/`.
 - **Ringan:** hindari dependency besar, skema DB sederhana, join minimal, JSONB untuk data yang selalu dipakai utuh.
@@ -205,7 +206,8 @@ Paket dokumen sengaja ramping. **Jangan membuat file dokumentasi baru tanpa pers
 - `src/lib/pin-token.ts` dipakai proxy, jadi **tidak boleh** mengimpor `server-only` atau Supabase.
 - **Baris yang tidak ada ≠ nol.** Hari tanpa rekap = "tidak ada data", bukan penjualan 0.
 - **UI Bahasa Indonesia**, angka dan tanggal format `id-ID`.
-- **Data simulasi wajib berlabel "Simulasi"** di UI.
+- **Tidak ada label/teks "simulasi" di UI** (D-37, prototipe). Angka dari aplikasi tidak disebut hasil nyata warung di
+  proposal/presentasi.
 - **Kejujuran klaim:** tampilkan error forecast apa adanya. Jangan menulis "akurat", "AI canggih",
   atau klaim sejenis di UI.
 - TypeScript `strict`, hindari `any`. Tidak ada dead code atau import yang tidak terpakai.
@@ -238,9 +240,9 @@ Paket dokumen sengaja ramping. **Jangan membuat file dokumentasi baru tanpa pers
   - `/pengaturan` — kelola menu (tambah/ubah/urutkan/nonaktifkan/hapus), bahan baku (satuan terkunci bila dipakai),
     resep per porsi, setelan `buffer_pct`. Potong per kg disimpan per bahan ayam (D-28).
   - PIN (D-21): `/pin`, cookie 30 hari, rate limit, proxy + cek di setiap action. `/status` untuk cek koneksi DB.
-- **Beranda, Prediksi, Bahan** membaca forecast tersimpan dari Supabase (D-32). Mode **Simulasi** (dataset `demo`) atau
-  **Data warung** (`live`): otomatis `live` jika rekap ≥ 14 hari, selain itu `demo`; pilihan per browser via cookie.
-- **Food waste** (D-35): halaman Waste selalu data warung (PIN) — catat/ubah/hapus, ringkasan & grafik 14 hari; Beranda
+- **Beranda, Prediksi, Bahan** membaca forecast tersimpan dari Supabase. **Satu dataset aktif** (D-37, bawaan `demo`):
+  semua halaman membaca dan menulis dataset yang sama; tidak ada pilihan mode atau label simulasi.
+- **Food waste** (D-35): halaman Waste memakai dataset aktif (PIN) — catat/ubah/hapus, ringkasan & grafik 14 hari; Beranda
   menampilkan ayam terbuang & "tidak tercatat" (selisih stok − waste). Import masih template saja (T-23).
 - **Python forecast:** `api/forecast.py` kontrak §6.1 (T-17, D-30, D-33): **Ridge model utama** (≥ 28 hari, alpha per
   kategori lewat backtest), ma7 hanya cadangan & pembanding, faktor yang dipelajari, rentang 10–90%; `GET` = cek kesehatan. Teruji di Vercel (12 seri ±0,9 dtk). 85 tes pytest
@@ -251,7 +253,8 @@ Paket dokumen sengaja ramping. **Jangan membuat file dokumentasi baru tanpa pers
   Tabel `menus` sekarang berisi **kategori menu**. Data asli klien (menu, harga, profil) tidak boleh masuk repo.
 - **Susunan halaman (D-34):** Rekap = porsi terjual saja (cadangan kasir); Bahan = rekomendasi beli + catat stok ayam
   (belanja, sisa, selisih; PIN); Prediksi = hasil per kategori + Hitung ulang.
-- **Data simulasi:** dataset `demo` sudah terisi di Supabase lewat `scripts/generate_demo_data.py` (T-16, seed 42).
+- **Data contoh:** dataset `demo` diisi lewat `scripts/generate_demo_data.py` (T-16, seed 42, berakhir kemarin WIB;
+  butuh migrasi 0005). Jalankan ulang SQL-nya lalu Hitung ulang prediksi bila datanya sudah lama.
 - **Forecast tersambung (T-18, D-31):** simpan rekap → forecast `live` dihitung & disimpan (`forecast_runs`/`forecasts`);
   status + tombol Hitung ulang di halaman Prediksi. Lokal perlu `py -3.12 api\forecast.py` jalan + `FORECAST_URL` di
   `.env.local`; di Vercel `FORECAST_URL` boleh kosong.

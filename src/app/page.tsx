@@ -1,6 +1,5 @@
 import { SalesChart } from "@/components/charts/sales-chart";
 import { DatabaseDown } from "@/components/dataset/database-down";
-import { DatasetBar } from "@/components/dataset/dataset-bar";
 import { ForecastNotice } from "@/components/dataset/forecast-notice";
 import { RecalculateButton } from "@/components/dataset/recalculate-button";
 import { LinkButton } from "@/components/ui/button";
@@ -9,10 +8,9 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelTitle } from "@/components/ui/panel";
 import { loadDashboardPage } from "@/lib/data/dashboard";
 import { formatDayLong, formatDayMonth, relativeDayLabel, todayWIB } from "@/lib/date";
-import { LIVE_MIN_DAYS } from "@/lib/dataset";
 import { formatNumber, formatPercent } from "@/lib/format";
 
-// Membaca cookie mode data + database → selalu dirender saat dibuka (D-19, D-32).
+// Membaca database → selalu dirender saat dibuka (D-19).
 export const dynamic = "force-dynamic";
 
 export default async function BerandaPage() {
@@ -26,7 +24,7 @@ export default async function BerandaPage() {
       </>
     );
   }
-  const { choice, snapshot: s } = page;
+  const { snapshot: s } = page;
   const chicken = s.needs.focus.find((n) => n.ingredient.isChicken && n.buyKg !== null);
   const focusTotal = s.focusDate ? s.totalPoints.find((p) => p.date === s.focusDate)?.predicted : undefined;
   const leftover = chicken ? s.leftovers.find((l) => l.ingredientId === chicken.ingredient.id) : undefined;
@@ -38,23 +36,16 @@ export default async function BerandaPage() {
   return (
     <>
       <PageHeader title="Beranda" subtitle={formatDayLong(today)} />
-      <DatasetBar dataset={choice.dataset} auto={choice.auto} liveDays={choice.liveDays} liveMinDays={LIVE_MIN_DAYS} />
 
       {noData ? (
         <Panel>
-          <p className="text-[16px] font-semibold">
-            {choice.dataset === "live" ? "Belum ada rekap warung" : "Data simulasi belum diisi"}
-          </p>
+          <p className="text-[16px] font-semibold">Belum ada rekap penjualan</p>
           <p className="mt-1 max-w-prose text-[15px] text-ink-soft">
-            {choice.dataset === "live"
-              ? "Prediksi dan rekomendasi muncul setelah rekap harian mulai diisi. Pilih Simulasi di atas untuk melihat contoh tampilannya."
-              : "Jalankan SQL dari scripts/generate_demo_data.py di Supabase, lalu hitung prediksinya di halaman Prediksi."}
+            Prediksi dan rekomendasi muncul setelah rekap harian mulai diisi.
           </p>
-          {choice.dataset === "live" ? (
-            <LinkButton href="/rekap" className="mt-4">
-              Isi rekap hari ini
-            </LinkButton>
-          ) : null}
+          <LinkButton href="/rekap" className="mt-4">
+            Isi rekap hari ini
+          </LinkButton>
         </Panel>
       ) : (
         <div className="grid gap-5 lg:grid-cols-[1.4fr_1fr]">
@@ -90,7 +81,7 @@ export default async function BerandaPage() {
                       : "Hitung prediksi dari data yang ada untuk melihat rekomendasi beli ayam."}
                   </p>
                   <div className="mt-4">
-                    <RecalculateButton dataset={choice.dataset} returnTo="/" label="Hitung prediksi" />
+                    <RecalculateButton returnTo="/" label="Hitung prediksi" />
                   </div>
                 </>
               )}
@@ -176,14 +167,7 @@ export default async function BerandaPage() {
               </p>
             </section>
 
-            <GroupedList
-              title="Kategori terlaris, 7 hari"
-              footer={
-                choice.dataset === "demo"
-                  ? "Data simulasi untuk peragaan. Pilih Data warung di atas untuk angka asli."
-                  : "Dari rekap harian warung."
-              }
-            >
+            <GroupedList title="Kategori terlaris, 7 hari" footer="Dari rekap harian warung.">
               {ranked.map(({ id, name, last7 }) => (
                 <ListRow
                   key={id}

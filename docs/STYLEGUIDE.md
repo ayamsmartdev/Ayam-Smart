@@ -21,7 +21,7 @@
 3. **Warmth dari dunia ayam geprek, bukan template.** Aksen keemasan *kriuk* (warna ayam goreng) dan
    merah *sambal*; netral memakai abu-abu hangat, bukan abu-abu dingin.
 4. **Jari dulu.** Target sentuh minimal 44px, input minimal 16px (iOS tidak auto-zoom).
-5. **Jujur secara visual.** Prediksi dibedakan dari data aktual; data simulasi selalu berlabel.
+5. **Jujur secara visual.** Prediksi dibedakan dari data aktual.
 6. **Mode terang saja** (D-14).
 
 **Hindari:** semua konten dijadikan kartu identik, label huruf kapital di atas judul, panah "→" di
@@ -63,7 +63,7 @@ Angka bergradasi: utilitas `text-brand-gradient`.
 
 | Token | Hex | Dipakai untuk |
 |---|---|---|
-| `kriuk-50` / `100` | `#FDF4E3` / `#FAE6C2` | Latar badge Simulasi, ikon ayam, bar menu terlaris |
+| `kriuk-50` / `100` | `#FDF4E3` / `#FAE6C2` | Ikon ayam, bar menu terlaris |
 | `kriuk-500` | `#E39B2D` | Titik badge, bar menu terlaris |
 | `kriuk-700` | `#8F5716` | Teks keemasan (≥4,5:1 di atas `kriuk-50`) |
 | `sambal-50` / `500` / `700` | `#FCECE9` / `#D4483B` / `#A7312A` | Food waste, tombol hapus/catat waste |
@@ -136,7 +136,7 @@ Font: **Plus Jakarta Sans Variable** dari paket npm `@fontsource-variable/plus-j
 
 - Tab bar (5): Beranda · Prediksi · Rekap · Waste · Lainnya. Halaman Bahan, Menu & resep, dan
   Import dibuka dari Lainnya dan menandai tab Lainnya aktif.
-- Sidebar menampilkan semua 7 halaman langsung + catatan Simulasi di bawah.
+- Sidebar menampilkan semua 7 halaman langsung.
 - Konten: `mx-auto max-w-5xl px-4 sm:px-6`, padding bawah `pb-36` agar tidak tertutup tab bar.
 - Beranda di `lg`: dua kolom `lg:grid-cols-[1.4fr_1fr]` (hero + grafik | ringkasan + menu terlaris).
 - HP landscape: varian `landscape:max-lg:` merapatkan top bar, tab bar jadi ikon + label sebaris,
@@ -150,16 +150,15 @@ Font: **Plus Jakarta Sans Variable** dari paket npm `@fontsource-variable/plus-j
 | `/` | Beranda |
 | `/prediksi` | Prediksi 5 hari per menu |
 | `/bahan` | Rekomendasi bahan (besok / 5 hari) |
-| `/rekap` | Input rekap harian — **PIN**, data nyata; `?tanggal=YYYY-MM-DD` (hari ini s.d. 30 hari lalu) |
-| `/waste` | Food waste — PIN, masih simulasi |
+| `/rekap` | Input rekap harian — **PIN**; `?tanggal=YYYY-MM-DD` (hari ini s.d. 30 hari lalu) |
+| `/waste` | Food waste — PIN |
 | `/lainnya` | Menu tambahan (HP) |
-| `/pengaturan` | Menu, bahan baku, resep, setelan — **PIN**, data nyata |
+| `/pengaturan` | Menu, bahan baku, resep, setelan — **PIN** |
 | `/import` | Import CSV — PIN, baru template |
 | `/pin` | Masukkan PIN; `?next=` hanya ke halaman terproteksi. Tanpa tab bar aktif |
 | `/status` | Cek koneksi database (jumlah baris per tabel). Tidak ada di navigasi, `noindex` |
 
-Halaman bertanda PIN hanya bisa dibuka setelah PIN benar (ARCHITECTURE §8). Halaman dengan data nyata
-tidak menampilkan `SimulasiBadge`.
+Halaman bertanda PIN hanya bisa dibuka setelah PIN benar (ARCHITECTURE §8). Semua halaman memakai satu dataset aktif (D-37).
 
 ---
 
@@ -172,7 +171,7 @@ Semua di `src/components/`, ditulis dengan kelas Tailwind biasa dan menerima `cl
 |---|---|---|
 | `Panel`, `PanelTitle` | `ui/panel.tsx` | `variant="hero"` untuk satu elemen utama per halaman |
 | `Button`, `LinkButton` | `ui/button.tsx` | `primary` (gradasi), `secondary` (putih + ring biru), `danger` (sambal), `dangerSoft` (sambal lembut, untuk aksi berisiko sekunder), `plain` |
-| `Badge`, `SimulasiBadge` | `ui/badge.tsx` | `SimulasiBadge` wajib tampil selama data simulasi |
+| `Badge` | `ui/badge.tsx` | Penanda status kecil |
 | `GroupedList`, `ListRow` | `ui/grouped-list.tsx` | Daftar ala iOS; `href` (pindah halaman) atau `onClick` (mis. buka dialog ubah) menambah chevron |
 | `Stepper` | `ui/stepper.tsx` | Tombol bulat 44px + angka yang bisa diketik |
 | `Segmented` | `ui/segmented.tsx` | Pilihan 2–3 opsi |
@@ -239,8 +238,6 @@ akhir, target sentuh ≥ 44px, grafik terbaca.
 - Tombol memakai kata kerja yang menyebut hasilnya: "Simpan rekap", "Catat waste", "Lihat semua bahan".
 - Pesan error/kosong memberi langkah berikutnya, tidak meminta maaf.
 - Hindari klaim berlebihan ("akurat", "pasti", "AI canggih"); pakai "perkiraan" dan tampilkan selisih.
-- Halaman yang masih simulasi (Waste, Import) menampilkan pesan pratinjau yang jujur saat menyimpan
-  ("…belum disimpan karena database belum tersambung"). Halaman data nyata memakai pesan hasil sebenarnya
-  ("Rekap tersimpan: 42 porsi.").
+- Pesan simpan menyebut hasil sebenarnya ("Rekap tersimpan: 42 porsi.").
 - Pesan error dari database diterjemahkan ke bahasa pemilik: nama dobel → "Nama ini sudah dipakai",
   masih dipakai → sarankan menonaktifkan.

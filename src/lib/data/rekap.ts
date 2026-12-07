@@ -7,9 +7,10 @@ import {
   type StockValues,
 } from "@/lib/stock";
 import { getSupabase } from "@/lib/supabase-server";
+import { DATASET } from "@/lib/dataset";
 
-/** Rekap hanya untuk data nyata (D-08). Data simulasi tidak pernah ditulis dari form. */
-export const LIVE = "live" as const;
+/** Rekap, stok, dan waste ditulis ke dataset aktif (D-37). */
+export { DATASET };
 
 /** Rentang tanggal yang boleh direkap: hari ini sampai 30 hari ke belakang (WIB). */
 export const REKAP_MAX_DAYS_BACK = 30;
@@ -88,7 +89,7 @@ export async function getStockIngredients(date: string): Promise<StockIngredient
     supabase
       .from("daily_stock")
       .select("ingredient_id, bought_kg, bought_pieces")
-      .eq("dataset", LIVE)
+      .eq("dataset", DATASET)
       .in("ingredient_id", ids)
       .gte("stock_date", addDays(date, -(PIECES_PER_KG_WINDOW_DAYS - 1)))
       .lte("stock_date", date),
@@ -117,23 +118,23 @@ export async function getRekap(date: string): Promise<RekapForDate> {
   const supabase = getSupabase();
   const from = addDays(date, -LEFTOVER_LOOKBACK_DAYS);
   const [sales, context, stock, history, closedDays] = await Promise.all([
-    supabase.from("daily_sales").select("menu_id, qty, updated_at").eq("dataset", LIVE).eq("sale_date", date),
-    supabase.from("daily_context").select("tag, updated_at").eq("dataset", LIVE).eq("ctx_date", date).maybeSingle(),
+    supabase.from("daily_sales").select("menu_id, qty, updated_at").eq("dataset", DATASET).eq("sale_date", date),
+    supabase.from("daily_context").select("tag, updated_at").eq("dataset", DATASET).eq("ctx_date", date).maybeSingle(),
     supabase
       .from("daily_stock")
       .select("ingredient_id, bought_kg, bought_pieces, leftover_pieces, updated_at")
-      .eq("dataset", LIVE)
+      .eq("dataset", DATASET)
       .eq("stock_date", date),
     supabase
       .from("daily_stock")
       .select("ingredient_id, stock_date, leftover_pieces")
-      .eq("dataset", LIVE)
+      .eq("dataset", DATASET)
       .gte("stock_date", from)
       .lte("stock_date", addDays(date, -1)),
     supabase
       .from("daily_context")
       .select("ctx_date")
-      .eq("dataset", LIVE)
+      .eq("dataset", DATASET)
       .eq("tag", "tutup")
       .gte("ctx_date", from)
       .lte("ctx_date", addDays(date, -1)),

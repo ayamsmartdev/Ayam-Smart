@@ -1,5 +1,4 @@
 import { DatabaseDown } from "@/components/dataset/database-down";
-import { DatasetBar } from "@/components/dataset/dataset-bar";
 import { ForecastNotice } from "@/components/dataset/forecast-notice";
 import { RecalculateButton } from "@/components/dataset/recalculate-button";
 import { PageHeader } from "@/components/ui/page-header";
@@ -7,10 +6,9 @@ import { Panel } from "@/components/ui/panel";
 import { factorLabel, modelLabel, notableFactors } from "@/lib/dashboard";
 import { loadDashboardPage } from "@/lib/data/dashboard";
 import { todayWIB } from "@/lib/date";
-import { LIVE_MIN_DAYS } from "@/lib/dataset";
 import { ForecastView, type ForecastOption } from "./forecast-view";
 
-// Membaca cookie mode data + database → selalu dirender saat dibuka (D-19, D-32).
+// Membaca database → selalu dirender saat dibuka (D-19).
 export const dynamic = "force-dynamic";
 
 export default async function PrediksiPage() {
@@ -25,7 +23,7 @@ export default async function PrediksiPage() {
       </>
     );
   }
-  const { choice, snapshot: s } = page;
+  const { snapshot: s } = page;
   const visible = (d: string) => d >= today;
   const options: ForecastOption[] = [
     {
@@ -64,7 +62,6 @@ export default async function PrediksiPage() {
   return (
     <>
       {header}
-      <DatasetBar dataset={choice.dataset} auto={choice.auto} liveDays={choice.liveDays} liveMinDays={LIVE_MIN_DAYS} />
       <div className="space-y-5">
         <Panel aria-label="Status prediksi">
           <div className="flex flex-wrap items-start justify-between gap-4">
@@ -76,7 +73,7 @@ export default async function PrediksiPage() {
                   <p className="text-[16px] font-semibold">Prediksi belum dihitung</p>
                   <p className="text-[14px] text-ink-soft">
                     {s.lastDataDate === null
-                      ? "Belum ada data penjualan di mode ini."
+                      ? "Belum ada data penjualan."
                       : "Tekan Hitung prediksi untuk menjalankan model dari data yang ada."}
                   </p>
                   <ForecastNotice s={s} />
@@ -85,7 +82,6 @@ export default async function PrediksiPage() {
             </div>
             {s.lastDataDate !== null ? (
               <RecalculateButton
-                dataset={choice.dataset}
                 returnTo="/prediksi"
                 label={s.forecast ? "Hitung ulang" : "Hitung prediksi"}
               />

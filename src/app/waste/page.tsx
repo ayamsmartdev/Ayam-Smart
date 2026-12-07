@@ -1,8 +1,7 @@
 import { DatabaseDown } from "@/components/dataset/database-down";
-import { Badge } from "@/components/ui/badge";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel } from "@/components/ui/panel";
-import { LIVE } from "@/lib/data/rekap";
+import { DATASET } from "@/lib/data/rekap";
 import { getRecipes } from "@/lib/data/recipes";
 import { getWasteOptions, getWasteRows, wasteWindow } from "@/lib/data/waste";
 import { addDays, formatDayMonth, todayWIB } from "@/lib/date";
@@ -20,12 +19,12 @@ async function load(today: string) {
   const { from, to } = wasteWindow(today);
   const options = await getWasteOptions();
   const [rows, recipes, sales] = await Promise.all([
-    getWasteRows(LIVE, from, to, options),
+    getWasteRows(DATASET, from, to, options),
     getRecipes(),
     getSupabase()
       .from("daily_sales")
       .select("sale_date, menu_id, qty")
-      .eq("dataset", LIVE)
+      .eq("dataset", DATASET)
       .gte("sale_date", addDays(today, -6))
       .lte("sale_date", today)
       .limit(1000),
@@ -48,12 +47,6 @@ export default async function WastePage() {
     <PageHeader
       title="Food waste"
       subtitle="Catat yang terbuang supaya persiapan makin pas"
-      action={
-        <Badge tone="daun">
-          <span className="size-1.5 rounded-full bg-daun-600" aria-hidden="true" />
-          Data warung
-        </Badge>
-      }
     />
   );
   let data;

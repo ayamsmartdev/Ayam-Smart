@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { getActiveMenus, getStockIngredients, LIVE, parseRekapDate } from "@/lib/data/rekap";
+import { getActiveMenus, getStockIngredients, DATASET, parseRekapDate } from "@/lib/data/rekap";
 import { runForecast } from "@/lib/forecast-client";
 import { isPinVerified } from "@/lib/pin";
 import { cleanStockInput, type StockInputItem } from "@/lib/stock";
@@ -28,7 +28,7 @@ type CleanStock = Extract<ReturnType<typeof cleanStockInput>, { ok: true }>;
 async function writeStock(supabase: Supabase, date: string, stock: CleanStock) {
   if (stock.upserts.length > 0) {
     const rows = stock.upserts.map((s) => ({
-      dataset: LIVE,
+      dataset: DATASET,
       stock_date: date,
       ingredient_id: s.ingredientId,
       bought_kg: s.boughtKg,
@@ -42,7 +42,7 @@ async function writeStock(supabase: Supabase, date: string, stock: CleanStock) {
     const del = await supabase
       .from("daily_stock")
       .delete()
-      .eq("dataset", LIVE)
+      .eq("dataset", DATASET)
       .eq("stock_date", date)
       .in("ingredient_id", stock.clearIds);
     if (del.error) throw del.error;
@@ -54,7 +54,7 @@ async function writeStock(supabase: Supabase, date: string, stock: CleanStock) {
  * rekap sudah aman di database, pengguna cukup menekan "Hitung ulang".
  */
 async function refreshForecast(): Promise<{ ok: boolean; message: string }> {
-  const outcome = await runForecast(LIVE);
+  const outcome = await runForecast(DATASET);
   return outcome.ok ? { ok: true, message: outcome.message } : { ok: false, message: outcome.error };
 }
 
@@ -104,11 +104,11 @@ export async function saveRekap(input: SaveRekapInput): Promise<SaveRekapResult>
 
   try {
     if (input.closed) {
-      const del = await supabase.from("daily_sales").delete().eq("dataset", LIVE).eq("sale_date", date);
+      const del = await supabase.from("daily_sales").delete().eq("dataset", DATASET).eq("sale_date", date);
       if (del.error) throw del.error;
       const ctx = await supabase
         .from("daily_context")
-        .upsert({ dataset: LIVE, ctx_date: date, tag: "tutup", note: null }, { onConflict: "dataset,ctx_date" });
+        .upsert({ dataset: DATASET, ctx_date: date, tag: "tutup", note: null }, { onConflict: "dataset,ctx_date" });
       if (ctx.error) throw ctx.error;
       return { ok: true, savedAt: new Date().toISOString(), forecast: await refreshForecast() };
     }
@@ -132,7 +132,7 @@ export async function saveRekap(input: SaveRekapInput): Promise<SaveRekapResult>
     }
 
     // Kategori aktif yang tidak dikirim dianggap 0, supaya rekap satu hari selalu lengkap.
-    const rows = menus.map((m) => ({ dataset: LIVE, sale_date: date, menu_id: m.id, qty: byMenu.get(m.id) ?? 0 }));
+    const rows = menus.map((m) => ({ dataset: DATASET, sale_date: date, menu_id: m.id, qty: byMenu.get(m.id) ?? 0 }));
     const up = await supabase.from("daily_sales").upsert(rows, { onConflict: "dataset,sale_date,menu_id" });
     if (up.error) throw up.error;
 
@@ -140,7 +140,7 @@ export async function saveRekap(input: SaveRekapInput): Promise<SaveRekapResult>
     const reopen = await supabase
       .from("daily_context")
       .delete()
-      .eq("dataset", LIVE)
+      .eq("dataset", DATASET)
       .eq("ctx_date", date)
       .eq("tag", "tutup");
     if (reopen.error) throw reopen.error;

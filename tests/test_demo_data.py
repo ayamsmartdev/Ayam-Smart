@@ -142,3 +142,13 @@ def test_angka_penjualan_tidak_berubah_karena_waste(data):
         46.4,
         19,
     )
+
+
+def test_sql_mengisi_kolom_stok_umum_dan_tanpa_catatan_simulasi(data):
+    # D-36/D-37: stok ditulis ke kolom lama dan kolom 0005 (sama), dan tidak ada teks "simulasi" yang tampil di UI.
+    sql = render_sql(data)
+    assert "bought_qty, bought_units, leftover)" in sql
+    assert "v.kg, v.pcs, v.sisa, v.kg, v.pcs, v.sisa" in sql
+    # Dibatalkan dengan pesan jelas jika migrasi 0005 belum dijalankan.
+    assert "0005_stok_umum.sql" in sql
+    assert "'simulasi'" not in sql

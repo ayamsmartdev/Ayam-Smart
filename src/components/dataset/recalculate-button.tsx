@@ -7,13 +7,11 @@ import { recalculateForecast } from "@/actions/forecast";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 
-/** Tombol hitung prediksi untuk dataset yang sedang tampil (T-18, D-32). Butuh PIN karena menulis hasil. */
+/** Tombol hitung prediksi (T-18). Butuh PIN karena menulis hasil. */
 export function RecalculateButton({
-  dataset,
   returnTo,
   label = "Hitung ulang",
 }: {
-  dataset: "live" | "demo";
   returnTo: string;
   label?: string;
 }) {
@@ -24,7 +22,7 @@ export function RecalculateButton({
 
   const run = () =>
     startTransition(async () => {
-      const result = await recalculateForecast(dataset).catch(() => null);
+      const result = await recalculateForecast().catch(() => null);
       if (!result) {
         setNeedPin(true);
         setMessage({ ok: false, text: "Sesi PIN mungkin habis. Masukkan PIN lalu coba lagi." });

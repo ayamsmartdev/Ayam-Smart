@@ -38,6 +38,9 @@ yarn-error.log*
 __pycache__/
 # Hasil generator data simulasi (dibuat ulang dari scripts/generate_demo_data.py)
 /scripts/out/
+# SQL sekali pakai berisi data klien / pembersihan data: simpan di luar repo (AGENTS §2)
+/supabase/migrations/isi-*.sql
+/supabase/migrations/bersihkan-*.sql
 
 # vercel
 .vercel

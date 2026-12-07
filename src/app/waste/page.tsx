@@ -62,7 +62,8 @@ export default async function WastePage() {
   }
   const { options, rows, summary, from } = data;
   const peak = Math.max(1, ...summary.perDay.map((p) => p.pieces));
-  const notes7 = rows.filter((r) => r.date >= addDays(today, -6)).length;
+  const from7 = addDays(today, -6);
+  const notes7 = rows.filter((r) => r.date >= from7).length;
 
   return (
     <>
@@ -70,7 +71,9 @@ export default async function WastePage() {
       <div className="grid gap-5 lg:grid-cols-[1fr_1fr]">
         <div className="space-y-5">
           <Panel aria-label="Ringkasan waste 7 hari">
-            <p className="text-[15px] text-ink-soft">7 hari terakhir</p>
+            <p className="text-[15px] text-ink-soft">
+              7 hari terakhir ({formatDayMonth(from7)}–{formatDayMonth(today)})
+            </p>
             <p className="mt-1 text-[17px] font-semibold leading-snug">
               <span className="text-[40px] font-extrabold tabular-nums text-sambal-700">
                 {formatNumber(summary.pieces7, 0, 1)}
@@ -89,7 +92,13 @@ export default async function WastePage() {
                 {summary.perDay.map((p) => (
                   <div key={p.date} className="flex h-full flex-1 flex-col justify-end" title={`${formatDayMonth(p.date)}: ${p.pieces} potong`}>
                     <div
-                      className={p.pieces > 0 ? "rounded-t-md bg-sambal-500/80" : "rounded-t-md bg-ink/[.06]"}
+                      className={
+                        p.pieces === 0
+                          ? "rounded-t-md bg-ink/[.06]"
+                          : p.date >= from7
+                            ? "rounded-t-md bg-sambal-500/80"
+                            : "rounded-t-md bg-sambal-500/30"
+                      }
                       style={{ height: p.pieces > 0 ? `${Math.max(8, (p.pieces / peak) * 100)}%` : "4px" }}
                     />
                   </div>
@@ -101,7 +110,8 @@ export default async function WastePage() {
               </div>
             </div>
             <p className="mt-3 text-[12px] leading-relaxed text-ink-soft">
-              Ayam terbuang = catatan bahan ayam (potong) + porsi menu × takaran ayam di resep.
+              Grafik {CHART_DAYS} hari; batang pucat = sebelum 7 hari terakhir. Ayam terbuang = catatan bahan ayam (potong) +
+              porsi menu × takaran ayam di resep.
             </p>
           </Panel>
         </div>

@@ -1,29 +1,40 @@
 import "server-only";
+import type { ItemKind } from "@/lib/item-input";
+import { selectAll } from "@/lib/data/select-all";
 import { getSupabase } from "@/lib/supabase-server";
 
-/** Satuan yang diizinkan skema (CHECK di 0001_init.sql). Urutan = urutan di pilihan. */
-export const UNITS = ["potong", "gram", "kg", "porsi", "ml", "pcs", "gelas"] as const;
-export type Unit = (typeof UNITS)[number];
-
+/** Item stok (tabel `ingredients`): bahan baku & perlengkapan (D-36). */
 export type IngredientRow = {
   id: string;
   name: string;
-  unit: Unit;
-  /** Ayam yang dibeli per kg (D-27, D-28). */
-  isChicken: boolean;
-  /** Potong per kg; hanya untuk bahan yang dibeli per kg, selain itu null. */
-  piecesPerKg: number | null;
+  kind: ItemKind;
+  /** Satuan pakai (resep, sisa, waste). */
+  unit: string;
+  trackStock: boolean;
+  purchaseUnit: string | null;
+  unitsPerPurchase: number | null;
+  contentVaries: boolean;
   isActive: boolean;
-  /** Dipakai di resep atau catatan waste → tidak bisa dihapus & satuan dikunci. */
+  /** Dipakai di resep / waste / catatan stok → tidak bisa dihapus & satuan pakai dikunci. */
   inUse: boolean;
+  /** Sudah ada catatan belanja → satuan beli dikunci (jumlah beli lama akan salah arti). */
+  hasPurchases: boolean;
 };
+
+const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
 
 export async function getAllIngredients(): Promise<IngredientRow[]> {
   const supabase = getSupabase();
-  const [ingredients, recipes, waste] = await Promise.all([
-    supabase.from("ingredients").select("id, name, unit, is_chicken, pieces_per_kg, is_active").order("name", { ascending: true }),
+  const [ingredients, recipes, waste, stock] = await Promise.all([
+    supabase
+      .from("ingredients")
+      .select("id, name, kind, unit, track_stock, purchase_unit, units_per_purchase, content_varies, is_active")
+      .order("name", { ascending: true }),
     supabase.from("menu_ingredients").select("ingredient_id"),
     supabase.from("food_waste").select("ingredient_id").not("ingredient_id", "is", null),
+    selectAll<{ ingredient_id: string; bought_qty: number | null }>((from, to) =>
+      supabase.from("daily_stock").select("ingredient_id, bought_qty").order("ingredient_id").range(from, to),
+    ),
   ]);
   if (ingredients.error) throw ingredients.error;
   if (recipes.error) throw recipes.error;
@@ -32,43 +43,20 @@ export async function getAllIngredients(): Promise<IngredientRow[]> {
   const used = new Set<string>([
     ...(recipes.data ?? []).map((r) => r.ingredient_id as string),
     ...(waste.data ?? []).map((r) => r.ingredient_id as string),
+    ...stock.map((r) => r.ingredient_id),
   ]);
+  const bought = new Set(stock.filter((r) => r.bought_qty !== null).map((r) => r.ingredient_id));
   return (ingredients.data ?? []).map((r) => ({
-    id: r.id,
-    name: r.name,
-    unit: r.unit,
-    isChicken: r.is_chicken,
-    piecesPerKg: r.pieces_per_kg,
-    isActive: r.is_active,
-    inUse: used.has(r.id),
+    id: r.id as string,
+    name: r.name as string,
+    kind: r.kind === "perlengkapan" ? "perlengkapan" : "bahan",
+    unit: r.unit as string,
+    trackStock: Boolean(r.track_stock),
+    purchaseUnit: (r.purchase_unit as string | null) ?? null,
+    unitsPerPurchase: num(r.units_per_purchase),
+    contentVaries: Boolean(r.content_varies),
+    isActive: Boolean(r.is_active),
+    inUse: used.has(r.id as string),
+    hasPurchases: bought.has(r.id as string),
   }));
-}
-
-export type IngredientInput = { name: string; unit: Unit; isChicken: boolean; piecesPerKg: number | null };
-
-/** Batas potong per kg (CHECK di 0003_konversi_per_bahan.sql). Bawaan 9 = dada (D-27). */
-export const PIECES_PER_KG = { min: 1, max: 20, default: 9 } as const;
-
-/** Validasi & rapikan input bahan. */
-export function cleanIngredientInput(
-  raw: unknown,
-): { ok: true; value: IngredientInput } | { ok: false; error: string } {
-  const r = (raw ?? {}) as { name?: unknown; unit?: unknown; isChicken?: unknown; piecesPerKg?: unknown };
-  const name = typeof r.name === "string" ? r.name.replace(/\s+/g, " ").trim() : "";
-  if (name.length === 0) return { ok: false, error: "Nama bahan wajib diisi." };
-  if (name.length > 80) return { ok: false, error: "Nama bahan maksimal 80 karakter." };
-  if (typeof r.unit !== "string" || !(UNITS as readonly string[]).includes(r.unit)) {
-    return { ok: false, error: "Pilih satuan dari daftar." };
-  }
-  const unit = r.unit as Unit;
-  // "Dibeli per kg" (konversi potong → kg, D-28) hanya masuk akal untuk bahan bersatuan potong.
-  const isChicken = unit === "potong" && r.isChicken === true;
-  if (!isChicken) return { ok: true, value: { name, unit, isChicken, piecesPerKg: null } };
-
-  const pieces = Number(r.piecesPerKg);
-  const { min, max } = PIECES_PER_KG;
-  if (!Number.isInteger(pieces) || pieces < min || pieces > max) {
-    return { ok: false, error: `Potong per kg harus angka bulat ${min}–${max}.` };
-  }
-  return { ok: true, value: { name, unit, isChicken, piecesPerKg: pieces } };
 }

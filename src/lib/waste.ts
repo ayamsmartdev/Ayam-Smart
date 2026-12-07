@@ -3,6 +3,7 @@
  * Satu catatan = porsi kategori menu ATAU bahan (CHECK `num_nonnulls(menu_id, ingredient_id) = 1`).
  */
 import { addDays } from "@/lib/date";
+import { isWholeUnit } from "@/lib/units";
 
 export const WASTE_REASONS = ["tidak_laku", "rusak", "kedaluwarsa", "lainnya"] as const;
 export type WasteReason = (typeof WASTE_REASONS)[number];
@@ -13,8 +14,6 @@ export const WASTE_REASON_LABEL: Record<WasteReason, string> = {
   lainnya: "Lainnya",
 };
 export const WASTE_LIMITS = { qtyMax: 100_000, noteMax: 200 } as const;
-/** Satuan yang hanya boleh bilangan bulat. */
-const WHOLE_UNITS = new Set(["porsi", "potong", "pcs", "gelas"]);
 
 export type WasteKind = "menu" | "bahan";
 export type WasteInput = {
@@ -46,7 +45,7 @@ export function cleanWasteInput(
   if (Math.abs(qty * 100 - Math.round(qty * 100)) > 1e-6) {
     return { ok: false, error: "Jumlah maksimal 2 angka desimal." };
   }
-  if (WHOLE_UNITS.has(unit) && !Number.isInteger(qty)) {
+  if (isWholeUnit(unit) && !Number.isInteger(qty)) {
     return { ok: false, error: `Jumlah ${unit} harus bilangan bulat.` };
   }
   if (!WASTE_REASONS.includes(r.reason as WasteReason)) return { ok: false, error: "Pilih alasan." };

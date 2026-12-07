@@ -9,37 +9,39 @@ import {
   updateIngredient,
 } from "@/actions/ingredients";
 import { useActionRunner } from "@/components/hooks/use-action-runner";
-import { DrumstickIcon, PlusIcon } from "@/components/icons";
+import { PlusIcon } from "@/components/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog, DialogError } from "@/components/ui/confirm-dialog";
-import { Stepper } from "@/components/ui/stepper";
+import { Segmented } from "@/components/ui/segmented";
 import { Toast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
+import type { ItemKind } from "@/lib/item-input";
+import { PURCHASE_UNIT_SUGGESTIONS, STOCK_UNIT_SUGGESTIONS } from "@/lib/units";
 
-type Unit = "potong" | "gram" | "kg" | "porsi" | "ml" | "pcs" | "gelas";
 type Ingredient = {
   id: string;
   name: string;
-  unit: Unit;
-  isChicken: boolean;
-  piecesPerKg: number | null;
+  kind: ItemKind;
+  unit: string;
+  trackStock: boolean;
+  purchaseUnit: string | null;
+  unitsPerPurchase: number | null;
+  contentVaries: boolean;
   isActive: boolean;
   inUse: boolean;
+  hasPurchases: boolean;
 };
 
-/** Sama dengan PIECES_PER_KG di src/lib/data/ingredients.ts (server). */
-const PER_KG = { min: 1, max: 20, default: 9 };
-
-const UNIT_OPTIONS: { value: Unit; label: string }[] = [
-  { value: "potong", label: "potong" },
-  { value: "gram", label: "gram" },
-  { value: "kg", label: "kg" },
-  { value: "porsi", label: "porsi" },
-  { value: "ml", label: "ml" },
-  { value: "pcs", label: "pcs (buah)" },
-  { value: "gelas", label: "gelas" },
-];
+type FormValue = {
+  name: string;
+  kind: ItemKind;
+  unit: string;
+  trackStock: boolean;
+  purchaseUnit: string | null;
+  unitsPerPurchase: string | null;
+  contentVaries: boolean;
+};
 
 type DialogState =
   | { mode: "closed" }
@@ -49,6 +51,45 @@ type DialogState =
 
 const fieldClass =
   "min-h-12 w-full rounded-row bg-white/70 px-3 text-[16px] ring-1 ring-line focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-300 disabled:opacity-60";
+const toggleRow = "flex min-h-12 cursor-pointer items-center justify-between gap-3 rounded-row bg-white/55 px-3 py-2";
+
+const fmt = (n: number) => n.toLocaleString("id-ID", { maximumFractionDigits: 2 });
+
+/** "1 pack = 15 sachet" / "1 kg ≈ 9 potong". */
+export function packLabel(i: Pick<Ingredient, "unit" | "purchaseUnit" | "unitsPerPurchase" | "contentVaries">): string | null {
+  if (!i.purchaseUnit || i.unitsPerPurchase === null) return null;
+  return `1 ${i.purchaseUnit} ${i.contentVaries ? "≈" : "="} ${fmt(i.unitsPerPurchase)} ${i.unit}`;
+}
+
+function Toggle({
+  checked,
+  onChange,
+  title,
+  hint,
+  disabled,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  title: string;
+  hint: string;
+  disabled?: boolean;
+}) {
+  return (
+    <label className={cn(toggleRow, disabled && "cursor-not-allowed opacity-60")}>
+      <span>
+        <span className="block text-[15px] font-medium">{title}</span>
+        <span className="block text-[13px] text-ink-soft">{hint}</span>
+      </span>
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.checked)}
+        className="size-5 shrink-0 accent-brand-600"
+      />
+    </label>
+  );
+}
 
 function IngredientForm({
   initial,
@@ -57,25 +98,47 @@ function IngredientForm({
 }: {
   initial?: Ingredient;
   pending: boolean;
-  onSubmit: (value: { name: string; unit: Unit; isChicken: boolean; piecesPerKg: number | null }) => void;
+  onSubmit: (value: FormValue) => void;
 }) {
   const [name, setName] = useState(initial?.name ?? "");
-  const [unit, setUnit] = useState<Unit>(initial?.unit ?? "gram");
-  const [isChicken, setIsChicken] = useState(initial?.isChicken ?? false);
-  const [piecesPerKg, setPiecesPerKg] = useState(initial?.piecesPerKg ?? PER_KG.default);
+  const [kind, setKind] = useState<ItemKind>(initial?.kind ?? "bahan");
+  const [unit, setUnit] = useState(initial?.unit ?? "");
+  const [trackStock, setTrackStock] = useState(initial?.trackStock ?? false);
+  const [usePack, setUsePack] = useState(Boolean(initial?.purchaseUnit));
+  const [purchaseUnit, setPurchaseUnit] = useState(initial?.purchaseUnit ?? "");
+  const [perPack, setPerPack] = useState(
+    initial?.unitsPerPurchase != null ? String(initial.unitsPerPurchase).replace(".", ",") : "",
+  );
+  const [contentVaries, setContentVaries] = useState(initial?.contentVaries ?? false);
   const unitLocked = Boolean(initial?.inUse);
+  const packLocked = Boolean(initial?.hasPurchases);
+
+  const unitText = unit.trim().toLowerCase() || "satuan pakai";
+  const packText = purchaseUnit.trim().toLowerCase() || "kemasan";
+  const perPackNum = Number(perPack.replace(",", "."));
+  const preview =
+    usePack && purchaseUnit.trim() && perPackNum > 0
+      ? `1 ${packText} ${contentVaries ? "≈" : "="} ${fmt(perPackNum)} ${unitText}`
+      : null;
 
   return (
     <form
       className="space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
-        const perKg = unit === "potong" && isChicken;
-        onSubmit({ name, unit, isChicken: perKg, piecesPerKg: perKg ? piecesPerKg : null });
+        onSubmit({
+          name,
+          kind,
+          unit,
+          trackStock,
+          purchaseUnit: usePack ? purchaseUnit : null,
+          unitsPerPurchase: usePack ? perPack : null,
+          contentVaries: usePack && contentVaries,
+        });
       }}
     >
       <label className="block">
-        <span className="mb-1.5 block text-[14px] font-medium text-ink-soft">Nama bahan</span>
+        <span className="mb-1.5 block text-[14px] font-medium text-ink-soft">Nama item</span>
         <input
           className={fieldClass}
           value={name}
@@ -83,60 +146,108 @@ function IngredientForm({
           maxLength={80}
           required
           autoFocus
-          placeholder="Contoh: Cabai rawit"
+          placeholder="Contoh: Saos sambal sachet"
         />
       </label>
+
+      <div>
+        <span className="mb-1.5 block text-[14px] font-medium text-ink-soft">Jenis</span>
+        <Segmented
+          label="Jenis item"
+          value={kind}
+          onChange={setKind}
+          options={[
+            { value: "bahan", label: "Bahan baku" },
+            { value: "perlengkapan", label: "Perlengkapan" },
+          ]}
+        />
+      </div>
+
       <label className="block">
-        <span className="mb-1.5 block text-[14px] font-medium text-ink-soft">Satuan takaran</span>
-        <select
+        <span className="mb-1.5 block text-[14px] font-medium text-ink-soft">Satuan pakai</span>
+        <input
           className={fieldClass}
           value={unit}
-          onChange={(e) => setUnit(e.target.value as Unit)}
+          onChange={(e) => setUnit(e.target.value)}
+          list="unit-suggestions"
+          maxLength={20}
+          required
           disabled={unitLocked}
-        >
-          {UNIT_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
+          placeholder="Contoh: sachet, potong, gram"
+        />
+        <datalist id="unit-suggestions">
+          {STOCK_UNIT_SUGGESTIONS.map((u) => (
+            <option key={u} value={u} />
           ))}
-        </select>
-        {unitLocked ? (
-          <span className="mt-1.5 block text-[13px] text-ink-soft">
-            Satuan dikunci karena bahan ini sudah dipakai di resep atau catatan waste.
-          </span>
-        ) : null}
+        </datalist>
+        <span className="mt-1.5 block text-[13px] text-ink-soft">
+          {unitLocked
+            ? "Dikunci karena item ini sudah dipakai di resep, waste, atau catatan stok."
+            : "Satuan terkecil yang dipakai di resep dan saat menghitung sisa."}
+        </span>
       </label>
-      {unit === "potong" ? (
-        <label className="flex min-h-12 cursor-pointer items-center justify-between gap-3 rounded-row bg-white/55 px-3">
-          <span>
-            <span className="block text-[15px] font-medium">Ayam, dibeli per kg</span>
-            <span className="block text-[13px] text-ink-soft">Potong diubah jadi kg di rekomendasi</span>
-          </span>
-          <input
-            type="checkbox"
-            checked={isChicken}
-            onChange={(e) => setIsChicken(e.target.checked)}
-            className="size-5 shrink-0 accent-brand-600"
-          />
-        </label>
-      ) : null}
-      {unit === "potong" && isChicken ? (
-        <div className="flex items-center justify-between gap-3 rounded-row bg-white/55 px-3 py-2">
-          <span>
-            <span className="block text-[15px] font-medium">Perkiraan potong per kg</span>
-            <span className="block text-[13px] text-ink-soft">Dipakai jika jumlah potong belanja tidak diisi</span>
-          </span>
-          <Stepper
-            label="Perkiraan potong per kg"
-            value={piecesPerKg}
-            onChange={setPiecesPerKg}
-            min={PER_KG.min}
-            max={PER_KG.max}
+
+      <Toggle
+        checked={usePack}
+        onChange={setUsePack}
+        disabled={packLocked}
+        title="Dibeli dalam kemasan lain"
+        hint={packLocked ? "Dikunci karena sudah ada catatan belanja." : "Mis. beli per pack, isinya dipakai per sachet."}
+      />
+      {usePack ? (
+        <div className="space-y-3 rounded-row bg-white/40 p-3 ring-1 ring-line/60">
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block">
+              <span className="mb-1.5 block text-[14px] font-medium text-ink-soft">Satuan beli</span>
+              <input
+                className={fieldClass}
+                value={purchaseUnit}
+                onChange={(e) => setPurchaseUnit(e.target.value)}
+                list="pack-suggestions"
+                maxLength={20}
+                required
+                disabled={packLocked}
+                placeholder="pack"
+              />
+              <datalist id="pack-suggestions">
+                {PURCHASE_UNIT_SUGGESTIONS.map((u) => (
+                  <option key={u} value={u} />
+                ))}
+              </datalist>
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block text-[14px] font-medium text-ink-soft">Isi per {packText}</span>
+              <input
+                className={fieldClass}
+                value={perPack}
+                onChange={(e) => setPerPack(e.target.value.replace(/[^\d.,]/g, ""))}
+                inputMode="decimal"
+                required
+                placeholder="15"
+              />
+            </label>
+          </div>
+          <p className="text-[14px] font-medium text-ink" aria-live="polite">
+            {preview ?? `Isi berapa ${unitText} dalam 1 ${packText}?`}
+          </p>
+          <Toggle
+            checked={contentVaries}
+            onChange={setContentVaries}
+            title="Isinya tidak selalu sama"
+            hint="Mis. ayam per kg. Isi asli boleh dicatat saat belanja; rekomendasi memakai rata-ratanya."
           />
         </div>
       ) : null}
-      <Button type="submit" className="w-full" disabled={pending || name.trim().length === 0}>
-        {pending ? "Menyimpan…" : "Simpan bahan"}
+
+      <Toggle
+        checked={trackStock}
+        onChange={setTrackStock}
+        title="Pantau stok"
+        hint="Muncul di catatan stok halaman Bahan (belanja dan sisa)."
+      />
+
+      <Button type="submit" className="w-full" disabled={pending || name.trim().length === 0 || unit.trim().length === 0}>
+        {pending ? "Menyimpan…" : "Simpan item"}
       </Button>
     </form>
   );
@@ -160,9 +271,9 @@ export function IngredientManager({ ingredients }: { ingredients: Ingredient[] }
       <div className="mb-2 flex items-end justify-between gap-3 px-1">
         <div>
           <h2 id="ingredient-list-title" className="text-[15px] font-semibold text-ink-soft">
-            Bahan baku
+            Bahan &amp; perlengkapan
           </h2>
-          <p className="text-[13px] text-ink-soft">Dipakai di resep dan catatan food waste.</p>
+          <p className="text-[13px] text-ink-soft">Dipakai di resep, catatan stok, dan food waste.</p>
         </div>
         <Button onClick={() => openDialog({ mode: "create" })} className="shrink-0 px-4">
           <PlusIcon className="size-5" />
@@ -183,22 +294,21 @@ export function IngredientManager({ ingredients }: { ingredients: Ingredient[] }
             >
               <span
                 className={cn(
-                  "grid size-10 shrink-0 place-items-center rounded-row",
-                  item.isChicken ? "bg-kriuk-50" : "bg-brand-50 text-[15px] font-bold text-brand-700",
+                  "grid size-10 shrink-0 place-items-center rounded-row text-[15px] font-bold",
+                  item.kind === "perlengkapan" ? "bg-kriuk-50 text-kriuk-700" : "bg-brand-50 text-brand-700",
                 )}
                 aria-hidden="true"
               >
-                {item.isChicken ? <DrumstickIcon className="size-5 text-kriuk-700" /> : item.name.charAt(0)}
+                {item.name.charAt(0)}
               </span>
               <span className="min-w-0 flex-1">
                 <span className={cn("block truncate text-[16px] font-medium", !item.isActive && "text-ink-soft")}>
                   {item.name}
                 </span>
                 <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[13px] text-ink-soft">
-                  per {item.unit}
-                  {item.isChicken ? (
-                    <Badge tone="kriuk">Dibeli per kg · perkiraan {item.piecesPerKg ?? "?"} potong/kg</Badge>
-                  ) : null}
+                  {item.kind === "perlengkapan" ? "Perlengkapan" : "Bahan"} · per {item.unit}
+                  {packLabel(item) ? <Badge tone="kriuk">{packLabel(item)}</Badge> : null}
+                  {item.trackStock ? <Badge tone="daun">Dipantau</Badge> : null}
                   {!item.isActive ? <Badge>Nonaktif</Badge> : null}
                 </span>
               </span>
@@ -216,7 +326,7 @@ export function IngredientManager({ ingredients }: { ingredients: Ingredient[] }
         </Link>
       ) : null}
 
-      <ConfirmDialog open={dialog.mode === "create"} onClose={close} title="Tambah bahan">
+      <ConfirmDialog open={dialog.mode === "create"} onClose={close} title="Tambah item">
         {dialog.mode === "create" ? (
           <IngredientForm pending={pending} onSubmit={(v) => run(() => createIngredient(v))} />
         ) : null}
@@ -226,7 +336,7 @@ export function IngredientManager({ ingredients }: { ingredients: Ingredient[] }
         </Button>
       </ConfirmDialog>
 
-      <ConfirmDialog open={dialog.mode === "edit"} onClose={close} title="Ubah bahan">
+      <ConfirmDialog open={dialog.mode === "edit"} onClose={close} title="Ubah item">
         {dialog.mode === "edit" ? (
           <>
             <IngredientForm
@@ -250,7 +360,7 @@ export function IngredientManager({ ingredients }: { ingredients: Ingredient[] }
               {dialog.item.isActive ? "Nonaktifkan" : "Aktifkan lagi"}
             </Button>
             <Button variant="dangerSoft" disabled={pending} onClick={() => openDialog({ mode: "delete", item: dialog.item })}>
-              Hapus bahan
+              Hapus item
             </Button>
           </>
         ) : null}
@@ -262,10 +372,10 @@ export function IngredientManager({ ingredients }: { ingredients: Ingredient[] }
       <ConfirmDialog
         open={dialog.mode === "delete"}
         onClose={close}
-        title="Hapus bahan?"
+        title="Hapus item?"
         description={
           dialog.mode === "delete"
-            ? `"${dialog.item.name}" akan dihapus permanen. Bahan yang sudah dipakai di resep atau waste tidak bisa dihapus; nonaktifkan saja.`
+            ? `"${dialog.item.name}" akan dihapus permanen. Item yang sudah dipakai di resep, waste, atau catatan stok tidak bisa dihapus; nonaktifkan saja.`
             : undefined
         }
       >

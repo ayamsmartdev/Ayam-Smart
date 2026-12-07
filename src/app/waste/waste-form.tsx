@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { Stepper } from "@/components/ui/stepper";
 import { cn } from "@/lib/cn";
+import { isWholeUnit } from "@/lib/units";
 import { WASTE_LIMITS, WASTE_REASON_LABEL, WASTE_REASONS, type WasteKind, type WasteReason } from "@/lib/waste";
 
 export type WasteOption = { id: string; name: string; unit: string; isChicken: boolean; isActive: boolean };
@@ -17,7 +18,6 @@ export type WasteFormValue = {
   note: string;
 };
 
-const WHOLE = new Set(["porsi", "potong", "pcs", "gelas"]);
 const QTY_RE = /^\d{0,6}([.,]\d{0,2})?$/;
 const inputClass =
   "min-h-12 w-full rounded-row bg-white/70 px-3 text-[16px] ring-1 ring-line focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-300";
@@ -54,7 +54,7 @@ export function WasteForm({
   const options = listFor(kind);
   const item = options.find((o) => o.id === itemId);
   const unit = item?.unit ?? (kind === "menu" ? "porsi" : "");
-  const whole = WHOLE.has(unit);
+  const whole = isWholeUnit(unit);
   const qty = Number(qtyText.replace(",", ".")) || 0;
 
   const changeKind = (k: WasteKind) => {

@@ -28,6 +28,9 @@ export default async function BerandaPage() {
   const chicken = s.needs.focus.find((n) => n.ingredient.isChicken && n.buyKg !== null);
   const focusTotal = s.focusDate ? s.totalPoints.find((p) => p.date === s.focusDate)?.predicted : undefined;
   const leftover = chicken ? s.leftovers.find((l) => l.ingredientId === chicken.ingredient.id) : undefined;
+  const untracked = s.stats.stockDiff?.untracked ?? null;
+  // Negatif = stok yang dihitung lebih banyak dari perkiraan (mis. isi per kg di atas rata-rata) → ditampilkan sebagai "Stok lebih".
+  const surplus = untracked !== null && untracked < 0;
   const change = s.stats.soldPrev7 > 0 ? ((s.stats.sold7 - s.stats.soldPrev7) / s.stats.soldPrev7) * 100 : null;
   const ranked = [...s.categories].sort((a, b) => b.last7 - a.last7);
   const top = Math.max(ranked[0]?.last7 ?? 0, 1);
@@ -65,7 +68,7 @@ export default async function BerandaPage() {
                   </p>
                   <p className="mt-3 max-w-prose text-[15px] leading-relaxed text-ink-soft">
                     Untuk {formatNumber(chicken.recommended)} potong (sudah termasuk cadangan {s.bufferPct}%)
-                    {leftover ? `, dikurangi sisa freezer ${formatNumber(chicken.stockUsed)} potong (${formatDayMonth(leftover.date)})` : ""}
+                    {leftover && chicken.stockUsed > 0 ? `, dikurangi sisa freezer ${formatNumber(chicken.stockUsed)} potong (${formatDayMonth(leftover.date)})` : ""}
                     , ±{formatNumber(chicken.ingredient.piecesPerKg ?? 0, 0, 1)} potong/kg. Perkiraan terjual{" "}
                     {formatNumber(Math.round(focusTotal ?? 0))} porsi semua kategori.
                   </p>
@@ -140,11 +143,13 @@ export default async function BerandaPage() {
                     valueClass: s.stats.waste.pieces > 0 ? "text-sambal-700" : "",
                   },
                   {
-                    label: "Tidak tercatat",
-                    value: s.stats.stockDiff ? formatNumber(s.stats.stockDiff.untracked, 0, 1) : "—",
-                    note: s.stats.stockDiff ? `potong, dari ${s.stats.stockDiff.days} hari stok` : "isi belanja & sisa",
+                    label: surplus ? "Stok lebih" : "Tidak tercatat",
+                    value: untracked === null ? "—" : formatNumber(Math.abs(untracked), 0, 1),
+                    note: s.stats.stockDiff
+                      ? `potong${surplus ? " di atas perkiraan" : ""}, dari ${s.stats.stockDiff.days} hari stok`
+                      : "isi belanja & sisa",
                     noteClass: "text-ink-soft",
-                    valueClass: s.stats.stockDiff && s.stats.stockDiff.untracked > 0 ? "text-kriuk-700" : "",
+                    valueClass: untracked !== null && untracked > 0 ? "text-kriuk-700" : "",
                   },
                 ].map((item) => (
                   <div
@@ -162,8 +167,9 @@ export default async function BerandaPage() {
                 ))}
               </dl>
               <p className="mt-2 px-1 text-[13px] leading-relaxed text-ink-soft">
-                Tidak tercatat = selisih stok ayam yang tidak ada di rekap maupun catatan food waste (dipakai sendiri,
-                waste yang belum dicatat, atau salah hitung).
+                {surplus
+                  ? "Stok lebih = sisa ayam yang dihitung lebih banyak dari perkiraan, biasanya karena isi per kg saat belanja di atas rata-rata."
+                  : "Tidak tercatat = selisih stok ayam yang tidak ada di rekap maupun catatan food waste (dipakai sendiri, waste yang belum dicatat, atau salah hitung)."}
               </p>
             </section>
 

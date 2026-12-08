@@ -10,6 +10,7 @@ import {
 import { selectAll } from "@/lib/data/select-all";
 import type { Dataset } from "@/lib/dataset";
 import { getSupabase } from "@/lib/supabase-server";
+import { entryFromRow, STOCK_ROW_COLUMNS, type StockRow } from "@/lib/inventory";
 
 /**
  * Panggil fungsi forecast Python lalu simpan hasilnya (ARCHITECTURE §5–§6, T-18).
@@ -85,10 +86,10 @@ async function loadInput(supabase: Supabase, dataset: Dataset) {
     ),
     chickenIds.length === 0
       ? Promise.resolve([])
-      : selectAll<{ stock_date: string; ingredient_id: string; leftover_pieces: number | null }>((from, to) =>
+      : selectAll<StockRow & { stock_date: string; ingredient_id: string }>((from, to) =>
           supabase
             .from("daily_stock")
-            .select("stock_date, ingredient_id, leftover_pieces")
+            .select(`stock_date, ingredient_id, ${STOCK_ROW_COLUMNS}`)
             .eq("dataset", dataset)
             .in("ingredient_id", chickenIds)
             .gte("stock_date", since)
@@ -109,7 +110,7 @@ async function loadInput(supabase: Supabase, dataset: Dataset) {
     leftovers: leftovers.map((l) => ({
       date: l.stock_date,
       ingredientId: l.ingredient_id,
-      leftover: l.leftover_pieces === null ? null : Number(l.leftover_pieces),
+      leftover: entryFromRow(l).leftover,
     })),
     chickenRecipes: (recipes.data ?? []).map((r) => ({
       menuId: r.menu_id as string,

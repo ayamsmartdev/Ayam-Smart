@@ -7,11 +7,12 @@ import { getWasteFacts } from "@/lib/data/waste";
 import { addDays } from "@/lib/date";
 import { DATASET, type Dataset } from "@/lib/dataset";
 import { getLatestForecast } from "@/lib/forecast-client";
+import { entryFromRow, STOCK_ROW_COLUMNS, type StockRow } from "@/lib/inventory";
 import { getSupabase } from "@/lib/supabase-server";
 
 /** Hari penjualan yang dibaca untuk grafik (30) + statistik 7/14 hari, dihitung dari tanggal data terakhir. */
 const SALES_DAYS = 45;
-/** Hari stok yang dibaca: rata-rata potong/kg 14 hari + rantai sisa 7 hari. */
+/** Hari stok yang dibaca: rata-rata isi per kemasan 14 hari + stok berjalan / rantai sisa 7 hari. */
 const STOCK_DAYS = 21;
 
 const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
@@ -25,7 +26,7 @@ export async function getDashboard(dataset: Dataset, today: string): Promise<Das
     supabase.from("menus").select("id, name").eq("is_active", true).order("sort_order").order("name"),
     supabase
       .from("ingredients")
-      .select("id, name, unit, is_chicken, pieces_per_kg")
+      .select("id, name, unit, kind, track_stock, purchase_unit, units_per_purchase, content_varies")
       .eq("is_active", true)
       .order("name"),
     getRecipes(),
@@ -68,16 +69,10 @@ export async function getDashboard(dataset: Dataset, today: string): Promise<Das
       .eq("tag", "tutup")
       .gte("ctx_date", addDays(stockFrom, -7))
       .lte("ctx_date", today),
-    selectAll<{
-      stock_date: string;
-      ingredient_id: string;
-      bought_kg: number | null;
-      bought_pieces: number | null;
-      leftover_pieces: number | null;
-    }>((from, to) =>
+    selectAll<StockRow & { stock_date: string; ingredient_id: string }>((from, to) =>
       supabase
         .from("daily_stock")
-        .select("stock_date, ingredient_id, bought_kg, bought_pieces, leftover_pieces")
+        .select(`stock_date, ingredient_id, ${STOCK_ROW_COLUMNS}`)
         .eq("dataset", dataset)
         .gte("stock_date", addDays(stockFrom, -7))
         .lte("stock_date", today)
@@ -102,18 +97,15 @@ export async function getDashboard(dataset: Dataset, today: string): Promise<Das
       id: i.id as string,
       name: i.name as string,
       unit: i.unit as string,
-      isChicken: Boolean(i.is_chicken),
-      piecesPerKg: num(i.pieces_per_kg),
+      kind: i.kind === "perlengkapan" ? "perlengkapan" : "bahan",
+      trackStock: Boolean(i.track_stock),
+      purchaseUnit: (i.purchase_unit as string | null) ?? null,
+      unitsPerPurchase: num(i.units_per_purchase),
+      contentVaries: Boolean(i.content_varies),
     })),
     recipes,
     bufferPct: settings.bufferPct,
-    stock: stock.map((s) => ({
-      date: s.stock_date,
-      ingredientId: s.ingredient_id,
-      boughtKg: num(s.bought_kg),
-      boughtPieces: num(s.bought_pieces),
-      leftover: num(s.leftover_pieces),
-    })),
+    stock: stock.map((s) => ({ date: s.stock_date, ingredientId: s.ingredient_id, entry: entryFromRow(s) })),
     waste,
   });
 }

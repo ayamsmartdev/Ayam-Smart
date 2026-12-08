@@ -1,48 +1,92 @@
 "use client";
 
+import { ItemAvatar } from "@/components/dashboard/item-avatar";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
-import { formatNumber } from "@/lib/format";
-import { computeStockSummary, STOCK_LIMITS, usedByRecap } from "@/lib/stock";
+import type { StockItemView } from "@/lib/data/stock";
+import { formatNumber, formatQuantity } from "@/lib/format";
+import { computeStockDay, type StockDay, type StockEntry, STOCK_LIMITS, usedByRecap } from "@/lib/inventory";
+import { isWholeUnit } from "@/lib/units";
 
-export type StockCardIngredient = {
-  id: string;
-  name: string;
-  piecesPerKg: number;
-  averagePiecesPerKg: number | null;
-  qtyPerPortionByMenu: Record<string, number>;
-};
+/** Item untuk kartu stok (tanpa kolom khusus server). */
+export type StockCardItem = Omit<StockItemView, "isChicken">;
 
-/** Isian disimpan sebagai teks agar bisa kosong ("belum dicatat"). */
-export type StockDraft = { kg: string; pieces: string; leftover: string };
+/**
+ * Isian disimpan sebagai teks agar bisa kosong ("belum dicatat").
+ * Sisa stok item berkemasan tetap bisa diisi campuran: kemasan utuh + satuan pakai (2 pack + 3 sachet).
+ */
+export type StockDraft = { qty: string; units: string; leftPack: string; leftLoose: string };
 
-export const EMPTY_DRAFT: StockDraft = { kg: "", pieces: "", leftover: "" };
+export type StockEstimate = { qty: number; dateLabel: string; estimated: boolean };
 
-const KG_RE = /^\d{0,3}([.,]\d{0,2})?$/;
+export const EMPTY_DRAFT: StockDraft = { qty: "", units: "", leftPack: "", leftLoose: "" };
 
-export function parseKg(text: string): number | null {
+const DECIMAL_RE = /^\d{0,6}([.,]\d{0,2})?$/;
+const round2 = (v: number) => Math.round(v * 100) / 100;
+
+/** Sisa boleh diisi "kemasan + satuan" untuk item berkemasan dengan isi tetap. */
+export function isMixed(item: StockCardItem): boolean {
+  return item.purchaseUnit !== null && !item.contentVaries && (item.unitsPerPurchase ?? 0) > 0;
+}
+
+/** Jumlah beli boleh desimal kecuali item dibeli dalam satuan pakai yang per biji. */
+const qtyWhole = (item: StockCardItem) => item.purchaseUnit === null && isWholeUnit(item.unit);
+
+export function parseNum(text: string): number | null {
   return text === "" ? null : Number(text.replace(",", "."));
 }
-export function parseInt0(text: string): number | null {
-  return text === "" ? null : Number(text);
+
+/** Ubah teks isian sesuai jenisnya; null jika ketikan ditolak (huruf, 3 desimal, terlalu panjang). */
+export function sanitizeStockField(item: StockCardItem, field: keyof StockDraft, raw: string): string | null {
+  const whole =
+    field === "leftPack" ? true : field === "qty" ? qtyWhole(item) : isWholeUnit(item.unit);
+  // Satuan per biji: hanya angka bulat. Ketikan lain (koma, huruf) ditolak, bukan dibuang diam-diam (7,5 ≠ 75).
+  if (whole) return /^\d{0,6}$/.test(raw) ? raw : null;
+  return DECIMAL_RE.test(raw) ? raw : null;
 }
 
-/** Pesan kesalahan isian stok satu bahan, atau null jika valid. */
-export function stockDraftError(d: StockDraft): string | null {
-  const kg = parseKg(d.kg);
-  const pieces = parseInt0(d.pieces);
-  const leftover = parseInt0(d.leftover);
-  if (kg !== null && (!Number.isFinite(kg) || kg > STOCK_LIMITS.kgMax)) return `Maksimal ${STOCK_LIMITS.kgMax} kg.`;
-  if (pieces !== null && pieces > STOCK_LIMITS.piecesMax) return `Maksimal ${formatNumber(STOCK_LIMITS.piecesMax)} potong.`;
-  if (leftover !== null && leftover > STOCK_LIMITS.piecesMax) return `Maksimal ${formatNumber(STOCK_LIMITS.piecesMax)} potong.`;
-  if (kg === 0 && pieces !== null && pieces > 0) return "Ada potong yang dibeli, tapi kg-nya 0.";
+/** Isian → nilai stok (satuan pakai untuk sisa). */
+export function draftToEntry(item: StockCardItem, d: StockDraft): StockEntry {
+  const pack = parseNum(d.leftPack);
+  const loose = parseNum(d.leftLoose);
+  const leftover =
+    isMixed(item) && (pack !== null || loose !== null)
+      ? round2((pack ?? 0) * (item.unitsPerPurchase ?? 0) + (loose ?? 0))
+      : loose;
+  return {
+    boughtQty: parseNum(d.qty),
+    boughtUnits: item.contentVaries ? parseNum(d.units) : null,
+    leftover,
+  };
+}
+
+/** Nilai tersimpan → isian (sisa item berkemasan dipecah: kemasan utuh + sisanya). */
+export function entryToDraft(item: StockCardItem, e: StockEntry | undefined): StockDraft {
+  if (!e) return EMPTY_DRAFT;
+  const text = (v: number | null) => (v === null ? "" : String(v).replace(".", ","));
+  let leftPack = "";
+  let leftLoose = text(e.leftover);
+  if (isMixed(item) && e.leftover !== null && e.leftover > 0) {
+    const upp = item.unitsPerPurchase ?? 1;
+    const packs = Math.floor(e.leftover / upp + 1e-9);
+    const rest = round2(e.leftover - packs * upp);
+    leftPack = packs > 0 ? String(packs) : "";
+    leftLoose = packs > 0 && rest === 0 ? "" : text(rest);
+  }
+  return { qty: text(e.boughtQty), units: text(e.boughtUnits), leftPack, leftLoose };
+}
+
+/** Pesan kesalahan isian stok satu item, atau null jika valid. */
+export function stockDraftError(item: StockCardItem, d: StockDraft): string | null {
+  const e = draftToEntry(item, d);
+  const max = formatNumber(STOCK_LIMITS.qtyMax);
+  for (const v of [e.boughtQty, e.boughtUnits, e.leftover]) {
+    if (v !== null && (!Number.isFinite(v) || v > STOCK_LIMITS.qtyMax)) return `Maksimal ${max}.`;
+  }
+  if (e.boughtQty === 0 && e.boughtUnits !== null && e.boughtUnits > 0) {
+    return `Ada isi yang didapat, tapi jumlah belinya 0.`;
+  }
   return null;
-}
-
-/** Ubah teks isian sesuai jenisnya; mengembalikan null jika ketikan ditolak. */
-export function sanitizeStockField(field: keyof StockDraft, raw: string): string | null {
-  if (field === "kg") return KG_RE.test(raw) ? raw : null;
-  return raw.replace(/\D/g, "").slice(0, 4);
 }
 
 const fieldClass =
@@ -53,7 +97,7 @@ function NumberField({
   ariaLabel,
   value,
   suffix,
-  inputMode,
+  decimal,
   invalid,
   onChange,
 }: {
@@ -61,21 +105,25 @@ function NumberField({
   ariaLabel: string;
   value: string;
   suffix: string;
-  inputMode: "decimal" | "numeric";
+  decimal: boolean;
   invalid: boolean;
   onChange: (raw: string) => void;
 }) {
   return (
     <label className="block min-w-0">
-      <span className="mb-1 block text-[13px] font-medium text-ink-soft">{label}</span>
+      <span className="mb-1 block truncate text-[13px] font-medium text-ink-soft">{label}</span>
       <span className="relative block">
         <input
-          inputMode={inputMode}
+          inputMode={decimal ? "decimal" : "numeric"}
           aria-label={ariaLabel}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder="—"
-          className={cn(fieldClass, suffix.length > 3 ? "pr-[4.25rem]" : "pr-10", invalid && "ring-2 ring-sambal-300")}
+          className={cn(
+            fieldClass,
+            suffix.length > 6 ? "pr-[5.5rem]" : suffix.length > 3 ? "pr-[4.25rem]" : "pr-10",
+            invalid && "ring-2 ring-sambal-300",
+          )}
         />
         <span className="pointer-events-none absolute inset-y-0 right-3 grid place-items-center text-[14px] text-ink-soft">
           {suffix}
@@ -85,21 +133,23 @@ function NumberField({
   );
 }
 
-function SummaryRow({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+function Stat({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   return (
-    <div className="flex items-baseline justify-between gap-3">
-      <dt className="text-ink-soft">{label}</dt>
-      <dd className={cn("tabular-nums", strong ? "font-bold text-ink" : "font-semibold")}>{value}</dd>
+    <div className="min-w-0 rounded-row bg-white/55 px-2.5 py-2">
+      <dt className="text-[12px] leading-tight text-ink-soft">{label}</dt>
+      <dd className={cn("mt-0.5 text-[14px] leading-tight tabular-nums sm:text-[15px]", strong ? "font-bold" : "font-semibold")}>
+        {value}
+      </dd>
     </div>
   );
 }
 
 /**
- * Kartu stok ayam (D-29): belanja (kg + potong opsional) bisa disimpan kapan saja,
- * sisa diisi saat tutup, lalu tampil hitungan tersedia → sisa seharusnya → selisih.
+ * Kartu stok semua item dipantau (D-36, T-43 2b-2): belanja kapan saja, sisa stok saat menghitung stok
+ * (tidak harus setiap hari), lalu stok tersedia → sisa seharusnya → selisih.
  */
 export function StockCard({
-  ingredients,
+  items,
   drafts,
   previousLeftover,
   qtyByMenu,
@@ -109,11 +159,12 @@ export function StockCard({
   invalid,
   pending,
   savedLabel,
-  wasteByIngredient = {},
+  wasteByItem = {},
+  estimates = {},
   onChange,
   onSave,
 }: {
-  ingredients: StockCardIngredient[];
+  items: StockCardItem[];
   drafts: Record<string, StockDraft>;
   previousLeftover: Record<string, number | null>;
   qtyByMenu: Record<string, number>;
@@ -124,118 +175,164 @@ export function StockCard({
   invalid: boolean;
   pending: boolean;
   savedLabel: string | null;
-  /** Potong ayam terbuang yang sudah dicatat di Food waste untuk tanggal ini (T-21). */
-  wasteByIngredient?: Record<string, number>;
+  /** Jumlah item terbuang yang sudah dicatat di Food waste untuk tanggal ini (satuan pakai). */
+  wasteByItem?: Record<string, number>;
+  /** Stok berjalan (hitungan terakhir + belanja − pemakaian) untuk item yang sisanya kemarin tidak dihitung. */
+  estimates?: Record<string, StockEstimate>;
   onChange: (id: string, field: keyof StockDraft, raw: string) => void;
   onSave: () => void;
 }) {
   return (
-    <section aria-label="Stok ayam">
+    <section aria-label="Stok item">
       <p className="mb-2 px-1 text-[13px] text-ink-soft">
-        Belanja bisa diisi kapan saja. Sisa diisi saat tutup, dari isi freezer.
+        Belanja diisi saat belanja. Sisa stok diisi saat menghitung stok, tidak harus setiap hari.
       </p>
       <div className="glass divide-y divide-line/70 rounded-panel">
-        {ingredients.map((ing) => {
-          const d = drafts[ing.id] ?? EMPTY_DRAFT;
-          const err = stockDraftError(d);
-          const kg = parseKg(d.kg);
-          const estimate = ing.averagePiecesPerKg ?? ing.piecesPerKg;
-          const used = closed ? 0 : salesFilled ? usedByRecap(qtyByMenu, ing.qtyPerPortionByMenu) : null;
-          const prev = previousLeftover[ing.id] ?? null;
+        {items.map((item) => {
+          const d = drafts[item.id] ?? EMPTY_DRAFT;
+          const err = stockDraftError(item, d);
+          const unit = item.unit;
+          const whole = isWholeUnit(unit);
+          const hasRecipe = Object.keys(item.perPortion).length > 0;
+          const used = !hasRecipe ? null : closed ? 0 : salesFilled ? usedByRecap(qtyByMenu, item.perPortion) : null;
+          const prev = previousLeftover[item.id] ?? null;
+          const entry = draftToEntry(item, d);
           const s = err
             ? null
-            : computeStockSummary({
+            : computeStockDay({
                 previousLeftover: prev,
-                boughtKg: kg,
-                boughtPieces: parseInt0(d.pieces),
-                leftover: parseInt0(d.leftover),
-                estimatePiecesPerKg: estimate,
+                entry,
+                conversion: item.conversion.value,
+                contentVaries: item.contentVaries,
+                whole,
                 usedByRecap: used,
               });
-          const hasRecipe = Object.keys(ing.qtyPerPortionByMenu).length > 0;
+          const buyUnit = item.purchaseUnit ?? unit;
+          const mixed = isMixed(item);
+          const q = (v: number) => formatQuantity(whole ? Math.round(v) : round2(v), unit);
 
           return (
-            <div key={ing.id} className="space-y-3 px-4 py-3">
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="text-[16px] font-medium">{ing.name}</span>
-                <span className="text-right text-[13px] text-ink-soft">
-                  {prev !== null ? `Sisa terakhir ${formatNumber(prev)} potong` : "Sisa terakhir belum tercatat"}
-                </span>
+            <div key={item.id} className="space-y-3 px-4 py-3.5">
+              <div className="flex items-center gap-3">
+                <ItemAvatar name={item.name} kind={item.kind} className="size-9 text-[14px]" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[16px] font-semibold">{item.name}</p>
+                  <p className="text-[12px] text-ink-soft">
+                    {prev !== null
+                      ? `Sisa terakhir ${q(prev)}`
+                      : estimates[item.id]
+                        ? `${estimates[item.id].estimated ? "Perkiraan stok ±" : "Sisa terakhir "}${q(estimates[item.id].qty)} (dihitung ${estimates[item.id].dateLabel})`
+                        : "Sisa stok belum pernah dihitung"}
+                    {mixed ? ` · 1 ${item.purchaseUnit} = ${formatNumber(item.unitsPerPurchase ?? 0, 0, 2)} ${unit}` : ""}
+                  </p>
+                </div>
               </div>
 
-              <div>
-                <p className="mb-1.5 text-[13px] font-semibold text-ink">Belanja hari ini</p>
-                <div className="grid grid-cols-2 gap-3">
+              {(() => {
+                const buyFields = [
                   <NumberField
+                    key="qty"
                     label="Dibeli"
-                    ariaLabel={`Dibeli ${ing.name}`}
-                    value={d.kg}
-                    suffix="kg"
-                    inputMode="decimal"
+                    ariaLabel={`Dibeli ${item.name}`}
+                    value={d.qty}
+                    suffix={buyUnit}
+                    decimal={!qtyWhole(item)}
                     invalid={Boolean(err)}
-                    onChange={(v) => onChange(ing.id, "kg", v)}
-                  />
-                  <NumberField
-                    label="Jadi berapa potong"
-                    ariaLabel={`Jadi berapa potong ${ing.name}`}
-                    value={d.pieces}
-                    suffix="potong"
-                    inputMode="numeric"
-                    invalid={Boolean(err)}
-                    onChange={(v) => onChange(ing.id, "pieces", v)}
-                  />
-                </div>
-                <p className="mt-1 text-[12px] text-ink-soft">
-                  {s?.piecesPerKgToday != null
-                    ? `Hari ini 1 kg ≈ ${formatNumber(s.piecesPerKgToday, 0, 1)} potong.`
-                    : "Jumlah potong opsional, hitung saat memotong agar lebih akurat."}
-                  {ing.averagePiecesPerKg !== null
-                    ? ` Rata-rata 14 hari ≈ ${formatNumber(ing.averagePiecesPerKg, 0, 1)}/kg.`
+                    onChange={(v) => onChange(item.id, "qty", v)}
+                  />,
+                  ...(item.contentVaries
+                    ? [
+                        <NumberField
+                          key="units"
+                          label="Isinya jadi (opsional)"
+                          ariaLabel={`Isinya jadi berapa ${unit} ${item.name}`}
+                          value={d.units}
+                          suffix={unit}
+                          decimal={!whole}
+                          invalid={Boolean(err)}
+                          onChange={(v) => onChange(item.id, "units", v)}
+                        />,
+                      ]
+                    : []),
+                ];
+                const leftFields = mixed
+                  ? [
+                      <NumberField
+                        key="pack"
+                        label="Sisa stok"
+                        ariaLabel={`Sisa stok ${item.name} (${item.purchaseUnit} utuh)`}
+                        value={d.leftPack}
+                        suffix={item.purchaseUnit ?? ""}
+                        decimal={false}
+                        invalid={Boolean(err)}
+                        onChange={(v) => onChange(item.id, "leftPack", v)}
+                      />,
+                      <NumberField
+                        key="loose"
+                        label={`+ ${unit} lepas`}
+                        ariaLabel={`Sisa stok ${item.name} (${unit} lepas)`}
+                        value={d.leftLoose}
+                        suffix={unit}
+                        decimal={!whole}
+                        invalid={Boolean(err)}
+                        onChange={(v) => onChange(item.id, "leftLoose", v)}
+                      />,
+                    ]
+                  : [
+                      <NumberField
+                        key="left"
+                        label="Sisa stok"
+                        ariaLabel={`Sisa stok ${item.name}`}
+                        value={d.leftLoose}
+                        suffix={unit}
+                        decimal={!whole}
+                        invalid={Boolean(err)}
+                        onChange={(v) => onChange(item.id, "leftLoose", v)}
+                      />,
+                    ];
+                // Belanja dan sisa satu baris bila cukup (2 isian); selain itu baris belanja lalu baris sisa.
+                return buyFields.length + leftFields.length <= 2 ? (
+                  <div className="grid grid-cols-2 gap-3">{[...buyFields, ...leftFields]}</div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 gap-3">{buyFields}</div>
+                    <div className="grid grid-cols-2 gap-3">{leftFields}</div>
+                  </div>
+                );
+              })()}
+              {item.contentVaries ? (
+                <p className="-mt-1 text-[12px] text-ink-soft">
+                  {s?.conversionToday != null
+                    ? `Hari ini 1 ${buyUnit} ≈ ${formatNumber(s.conversionToday, 0, 1)} ${unit}.`
+                    : `Isi asli opsional, untuk hitungan lebih akurat.`}
+                  {item.conversion.source === "rata-rata"
+                    ? ` Rata-rata 14 hari ≈ ${formatNumber(item.conversion.value, 0, 1)}/${buyUnit}.`
                     : ""}
                 </p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <NumberField
-                  label="Sisa masuk freezer"
-                  ariaLabel={`Sisa masuk freezer ${ing.name}`}
-                  value={d.leftover}
-                  suffix="potong"
-                  inputMode="numeric"
-                  invalid={Boolean(err)}
-                  onChange={(v) => onChange(ing.id, "leftover", v)}
-                />
-              </div>
+              ) : null}
 
               {err ? (
                 <p role="alert" className="text-[13px] font-semibold text-sambal-700">
                   {err}
                 </p>
               ) : s ? (
-                <dl className="space-y-1 rounded-row bg-white/55 px-3 py-2.5 text-[13px]">
-                  {s.boughtPieces > 0 ? (
-                    <SummaryRow
-                      label={s.estimated ? `Dibeli (perkiraan ${formatNumber(estimate, 0, 1)}/kg)` : "Dibeli"}
-                      value={`${s.estimated ? "≈ " : ""}${formatNumber(s.boughtPieces)} potong`}
-                    />
-                  ) : null}
+                <div className="space-y-2">
                   {s.available !== null ? (
-                    <SummaryRow label="Tersedia (sisa terakhir + dibeli)" value={`${formatNumber(s.available)} potong`} />
-                  ) : null}
-                  {used !== null && hasRecipe ? (
-                    <SummaryRow label="Terpakai menurut rekap porsi" value={`${formatNumber(used)} potong`} />
-                  ) : null}
-                  {s.expectedLeftover !== null && hasRecipe ? (
-                    <SummaryRow label="Sisa seharusnya" value={`${formatNumber(s.expectedLeftover)} potong`} strong />
+                    <dl className="grid grid-cols-3 gap-2">
+                      <Stat label="Tersedia" value={s.available !== null ? `${s.estimated ? "≈ " : ""}${q(s.available)}` : "—"} />
+                      <Stat label="Terpakai" value={used !== null ? q(used) : "—"} />
+                      <Stat label="Sisa seharusnya" value={s.expectedLeftover !== null ? q(s.expectedLeftover) : "—"} strong />
+                    </dl>
                   ) : null}
                   <DifferenceNote
-                    summary={s}
+                    day={s}
                     hasPrevious={prev !== null}
                     hasRecipe={hasRecipe}
                     salesKnown={used !== null}
-                    wastePieces={wasteByIngredient[ing.id] ?? 0}
+                    wasted={wasteByItem[item.id] ?? 0}
+                    format={q}
                   />
-                </dl>
+                </div>
               ) : null}
             </div>
           );
@@ -247,7 +344,7 @@ export function StockCard({
           className={cn("text-[13px]", dirty ? "font-semibold text-sambal-700" : "text-ink-soft")}
           aria-live="polite"
         >
-          {dirty ? "Stok belum disimpan." : (savedLabel ?? "Stok hari ini belum dicatat.")}
+          {dirty ? "Stok belum disimpan." : (savedLabel ?? "Stok tanggal ini belum dicatat.")}
         </p>
         <Button variant="secondary" onClick={onSave} disabled={pending || !dirty || invalid} className="shrink-0">
           {pending ? "Menyimpan…" : "Simpan stok"}
@@ -258,39 +355,32 @@ export function StockCard({
 }
 
 function DifferenceNote({
-  summary,
+  day,
   hasPrevious,
   hasRecipe,
   salesKnown,
-  wastePieces,
+  wasted,
+  format,
 }: {
-  summary: ReturnType<typeof computeStockSummary>;
+  day: StockDay;
   hasPrevious: boolean;
   hasRecipe: boolean;
   salesKnown: boolean;
-  wastePieces: number;
+  wasted: number;
+  format: (v: number) => string;
 }) {
-  const base = "pt-1 text-[13px] leading-snug";
-  if (!hasPrevious) {
-    return <p className={cn(base, "text-ink-soft")}>Selisih belum bisa dihitung: sisa hari sebelumnya tidak tercatat.</p>;
-  }
-  if (!hasRecipe) {
-    return <p className={cn(base, "text-ink-soft")}>Selisih belum bisa dihitung: bahan ini belum ada di resep.</p>;
-  }
-  if (!salesKnown) {
-    return <p className={cn(base, "text-ink-soft")}>Isi rekap porsi terjual untuk menghitung sisa seharusnya.</p>;
-  }
-  if (summary.difference === null) {
-    return <p className={cn(base, "text-ink-soft")}>Isi sisa masuk freezer saat tutup untuk melihat selisih.</p>;
-  }
-  // Selisih dikurangi ayam yang sudah dicatat di Food waste → sisanya benar-benar tidak tercatat (T-21).
-  const n = summary.difference - wastePieces;
-  const approx = summary.estimated ? " (perkiraan, karena jumlah potong belanja tidak diisi)" : "";
+  const base = "px-1 text-[13px] leading-snug";
+  const muted = (text: string) => <p className={cn(base, "text-ink-soft")}>{text}</p>;
+  if (!hasRecipe) return muted("Tidak ada di resep, jadi selisih tidak dihitung.");
+  if (!hasPrevious) return muted("Selisih muncul setelah sisa stok hari sebelumnya tercatat.");
+  if (!salesKnown) return muted("Isi rekap porsi untuk melihat selisih.");
+  if (day.difference === null) return muted("Isi sisa stok untuk melihat selisih.");
+  // Selisih dikurangi yang sudah dicatat di Food waste → sisanya benar-benar tidak tercatat (T-21).
+  const n = round2(day.difference - wasted);
+  const approx = day.estimated ? " (perkiraan)" : "";
   const wasteNote =
-    wastePieces > 0 ? (
-      <span className="mt-0.5 block font-normal text-ink-soft">
-        {formatNumber(wastePieces, 0, 1)} potong sudah dicatat sebagai food waste.
-      </span>
+    wasted > 0 ? (
+      <span className="block font-normal text-ink-soft">{format(wasted)} sudah dicatat sebagai food waste.</span>
     ) : null;
   if (n === 0) {
     return (
@@ -299,18 +389,12 @@ function DifferenceNote({
       </p>
     );
   }
-  if (n > 0) {
-    return (
-      <p className={cn(base, "font-semibold text-kriuk-700")}>
-        Selisih {formatNumber(n, 0, 1)} potong tidak tercatat: waste yang belum dicatat, dipakai sendiri, atau salah hitung
-        rekap{approx}.{wasteNote}
-      </p>
-    );
-  }
   return (
     <p className={cn(base, "font-semibold text-kriuk-700")}>
-      Sisa {formatNumber(-n, 0, 1)} potong lebih banyak dari hitungan: cek jumlah potong belanja, rekap porsi, atau
-      catatan food waste{approx}.{wasteNote}
+      {n > 0
+        ? `Selisih ${format(n)} tidak tercatat: waste belum dicatat, dipakai sendiri, atau salah hitung${approx}.`
+        : `Sisa ${format(-n)} lebih banyak dari hitungan: cek belanja, rekap, atau food waste${approx}.`}
+      {wasteNote}
     </p>
   );
 }

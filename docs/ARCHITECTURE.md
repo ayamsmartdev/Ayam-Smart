@@ -79,9 +79,9 @@ Alur utama: **simpan data → server ambil riwayat → panggil Python → simpan
    │  ├─ layout.tsx                 # font, latar, AppShell, FreshnessGuard; revalidate = 60 (D-19)
    │  ├─ loading.tsx                # kerangka halaman saat rute masih dimuat
    │  ├─ globals.css                # token tema, utilitas glass/glass-bar
-   │  ├─ page.tsx                   # Beranda (beli kg besok, saran hari ini, grafik, 7 hari, selisih stok)   ✅ forecast tersimpan, mode demo/live
+   │  ├─ page.tsx                   # Beranda (daftar belanja besok, saran hari ini, grafik, 7 hari, food waste, selisih stok)   ✅ forecast tersimpan, mode demo/live
    │  ├─ prediksi/                  # Prediksi per kategori + model, error, peringatan, Hitung ulang ✅ forecast tersimpan
-   │  ├─ bahan/                     # Rekomendasi beli besok / 7 hari (forecast tersimpan) + catat stok ayam (PIN, live) ✅
+   │  ├─ bahan/                     # Rekomendasi beli besok / 7 hari semua item + catat stok item dipantau (PIN) ✅
    │  │  ├─ needs-view.tsx  stock-section.tsx  stock-card.tsx
    │  ├─ rekap/                     # Rekap porsi terjual per kategori (PIN, live) — cadangan bila penjualan dari kasir ✅
    │  ├─ waste/                     # Food waste (PIN, live): ringkasan + grafik 14 hari, catat, riwayat ubah/hapus ✅
@@ -102,7 +102,7 @@ Alur utama: **simpan data → server ambil riwayat → panggil Python → simpan
    │  ├─ hooks/                     # useActionRunner (aksi + error + PIN habis), useLeaveGuard (D-24)
    │  ├─ dataset/                   # DatasetBar (label + pilih mode), RecalculateButton, ForecastNotice, DatabaseDown
    │  ├─ charts/                    # SalesChart (Recharts)
-   │  ├─ dashboard/                 # AdvicePanel — panel "Saran hari ini" di Beranda (D-40)
+   │  ├─ dashboard/                 # AdvicePanel ("Saran hari ini", D-40), ItemAvatar
    │  └─ layout/                    # app-shell, nav (sidebar + tab bar), brand-mark, freshness-guard
    └─ lib/
       ├─ cn.ts  date.ts  format.ts  # util; tanggal selalu WIB lewat date.ts
@@ -112,11 +112,11 @@ Alur utama: **simpan data → server ambil riwayat → panggil Python → simpan
       ├─ pin.ts                     # isPinVerified(), cek PIN, rate limit (server-only)         ✅
       ├─ data/                      # baca & validasi per domain (server-only)                   ✅
       │  ├─ rekap.ts  menus.ts  ingredients.ts  recipes.ts  settings.ts
+      │  ├─ stock.ts                # item dipantau + stok satu tanggal (kolom 0005, baris lama dibaca dari kolom lama)
       │  ├─ dashboard.ts            # baca data 1 dataset → buildDashboard; loadDashboardPage (pilihan mode + angka)
       │  ├─ select-all.ts           # baca berhalaman (batas 1000 baris Supabase)
       │  ├─ waste.ts                # pilihan item, riwayat waste, fakta waste untuk hitungan
-      ├─ recommend.ts               # rumus rekomendasi bahan (§7)
-      ├─ stock.ts                   # hitungan stok & selisih, validasi stok (murni, dipakai server + form)
+      ├─ inventory.ts               # stok umum semua item: validasi, selisih, stok berjalan, rekomendasi beli (§7, murni)
       ├─ waste.ts                   # validasi waste, ayam terbuang per hari, tingkat waste (murni)  ✅
       ├─ dashboard.ts               # susun angka Beranda/Prediksi/Bahan dari forecast tersimpan (murni)  ✅
       ├─ advice.ts                  # saran berbasis aturan dari DashboardSnapshot (murni, D-40)  ✅
@@ -353,18 +353,21 @@ Jika residual < 10 titik, `lower` dan `upper` = `null` dan UI tidak menampilkan 
 
 ## 7. Rekomendasi Bahan Baku
 
-Dihitung di `src/lib/recommend.ts` dari forecast tersimpan:
+Dihitung di `src/lib/inventory.ts` (`itemNeeds`) dari forecast tersimpan, untuk **semua item** (bahan & perlengkapan, D-36, D-41):
 
 ```
-kebutuhan_bahan(i, d)  = Σ_kategori prediksi(kategori, d) × resep(kategori, i)
-rekomendasi(i, d)      = ceil( kebutuhan_bahan(i, d) × (1 + buffer_pct / 100) )
-beli_kg(i)             = ceil_0,5( max(0, rekomendasi(i) − sisa_freezer(i)) / pieces_per_kg(i) )   ← hanya bahan dibeli per kg
+kebutuhan(i, d)  = Σ_kategori prediksi(kategori, d) × resep(kategori, i)        ← item di resep
+                 = rata-rata pemakaian aktual/hari × jumlah hari                 ← item dipantau tanpa resep
+rekomendasi(i)   = ceil( kebutuhan(i) × (1 + buffer_pct / 100) )
+beli(i)          = ceil_kelipatan( max(0, rekomendasi(i) − stok_tersedia(i)) / isi_per_satuan_beli(i) )
 ```
 
-`buffer_pct` default 10 (sementara, menunggu Q-09). Prediksi tidak dibulatkan sebelum dikalikan resep.
-`sisa_freezer(i)` = `leftover_pieces` bahan i pada hari terakhir yang tercatat (0 jika tidak ada); untuk total 5 hari
-dikurangkan sekali. `ceil_0,5` = dibulatkan ke atas ke kelipatan 0,5 kg (D-27). `pieces_per_kg(i)` untuk rekomendasi
-live (T-20) = **rata-rata potong/kg 14 hari terakhir** dari belanja, cadangan angka di pengaturan bahan (D-29).
+`buffer_pct` default 10. Prediksi tidak dibulatkan sebelum dikalikan resep. Kelipatan beli 0,5 untuk kg/liter, 1 untuk
+satuan beli lain (pack, pak, botol, …). `isi_per_satuan_beli` = rata-rata belanja 14 hari untuk item yang isinya tidak
+tetap (ayam per kg, D-29), selain itu angka di pengaturan item. `stok_tersedia(i)` hanya untuk item dipantau:
+sisa yang dihitung sesudah tanggal data terakhir dipakai apa adanya; selain itu **stok berjalan** = sisa terakhir yang
+dihitung + belanja − pemakaian (rekap × resep, atau rata-rata pemakaian) sampai tanggal data terakhir (D-41). Untuk
+total 7 hari stok dikurangkan sekali. Item yang tidak dipantau dianggap stok 0.
 
 ---
 
@@ -482,7 +485,8 @@ project Supabase juga di Singapura agar server dan database berdekatan.
 | D-37 | 7 Des 2026 | **Satu dataset aktif untuk seluruh aplikasi**, bawaan `demo` (data contoh dari `scripts/generate_demo_data.py`); semua halaman membaca DAN menulis dataset itu (rekap, stok, waste, forecast). Pilihan Simulasi/Data warung, `SimulasiBadge`, dan teks "simulasi" di UI dihapus. Ganti ke `live` lewat env `APP_DATASET` tanpa ubah kode. Data `live` tetap terpisah dan tidak disentuh | Klien (UMKM) belum bersedia mengisi data harian; aplikasi diposisikan sebagai prototipe/konsep, jadi diperagakan dengan data contoh yang konsisten di semua halaman. Tetap tidak mencampur `demo` dan `live`. Catatan: dalam proposal/presentasi, angka dari aplikasi tidak disebut sebagai hasil nyata warung. Diputuskan Fillian | Berlaku (T-44) |
 | D-38 | 7 Des 2026 | **Satuan pakai jadi teks bebas** seperti satuan beli (0006): huruf kecil, 1–20 karakter, dengan pilihan cepat (sachet, potong, pcs, botol, cup, gram, ml, …). Boleh desimal hanya satuan berat/volume (gram, kg, ml, liter, …); lainnya bilangan bulat (`units.ts`). Pengaturan item di Menu & resep: jenis bahan/perlengkapan, satuan pakai, "dibeli dalam kemasan lain" (satuan beli + isi), "isinya tidak selalu sama", "pantau stok". Satuan pakai dikunci bila item sudah dipakai di resep/waste/stok; satuan beli dikunci bila sudah ada belanja (isi boleh diubah). Selama transisi, `is_chicken`/`pieces_per_kg` diisi selaras (potong + kg + isi tidak tetap + dipantau + isi bulat 1–20) agar Beranda/Waste lama tetap benar | Daftar satuan tetap di 0005 tidak memuat satuan UMKM lain (contoh klien: saos per sachet, beli per pack isi 15). Yang perlu diketahui sistem hanya boleh-tidaknya desimal | Berlaku (T-43 tahap 2b-1) |
 | D-39 | 7 Des 2026 | **Optimasi performa tahap 1, tanpa mengubah alur/hasil:** (1) query yang tidak saling bergantung dijalankan bersamaan (Beranda/Prediksi/Bahan: data master + forecast bersamaan dengan tanggal data terakhir; Bahan: kartu stok bersamaan dengan rekomendasi; Waste: resep & penjualan bersamaan dengan daftar item; stok bahan: 3 query sekaligus); (2) grafik Beranda (Recharts ±360 KB) dimuat belakangan lewat `next/dynamic` (`ssr:false`, placeholder setinggi grafik); (3) `experimental.staleTimes.dynamic = 30` di `next.config.ts`: halaman yang baru dibuka disimpan 30 dtk di perangkat, dibersihkan otomatis oleh Server Action + `revalidatePath` | Scan: region `sin1` = Supabase, index lengkap, data kecil, hitung forecast 0,06–0,16 dtk → bukan penyebab. Diuji end-to-end lokal (PostgreSQL + PostgREST + Python forecast, data sama dengan production): 9/9 halaman isinya identik dengan sebelum optimasi; pindah ke halaman yang baru dibuka ±380 → 76–100 ms; simpan rekap → Beranda langsung angka baru (498 → 499 → 498). Tahap 2 (setelah pitching): forecast setelah respons simpan rekap (`after()`), cache data master | Berlaku (T-45) |
-| D-40 | 9 Des 2026 | **Panel "Saran hari ini" di Beranda (masukan coaching/dosen: sistem harus membantu mengambil keputusan, termasuk risiko kekurangan/kelebihan stok).** Saran berbasis aturan, dihitung murni dari `DashboardSnapshot` yang sudah dimuat (`lib/advice.ts`), tanpa query tambahan; maks. 4 butir, urutan: risiko ayam kurang → food waste ≥ 5% → tidak tercatat ≥ 3 potong → besok ramai/sepi (±15% dari rata-rata 7 hari) atau seperti biasa → hari paling ramai minggu ini → sisa freezer ≥ 50% kebutuhan → penjualan turun ≥ 15% → stok aman. Risiko kurang = (sisa + rencana beli) di bawah kebutuhan saat penjualan setinggi batas atas kisaran (lebar kisaran antar kategori digabung akar jumlah kuadrat); kekurangan < max(3 potong, 5%) dianggap aman | Saran harus bisa dipertanggungjawabkan dari angka yang terlihat (tanpa model baru) dan tidak memperlambat Beranda. Diuji end-to-end lokal: 8 halaman lain identik, Beranda hanya bertambah panel, waktu respons sama | Berlaku (T-46) |
+| D-40 | 9 Des 2026 | **Panel "Saran hari ini" di Beranda (masukan coaching/dosen: sistem harus membantu mengambil keputusan, termasuk risiko kekurangan/kelebihan stok).** Saran berbasis aturan, dihitung murni dari `DashboardSnapshot` yang sudah dimuat (`lib/advice.ts`), tanpa query tambahan; maks. 4 butir, urutan: risiko ayam kurang → food waste ≥ 5% → tidak tercatat ≥ 3 potong → besok ramai/sepi (±15% dari rata-rata 7 hari) atau seperti biasa → hari paling ramai minggu ini → sisa freezer ≥ 50% kebutuhan → penjualan turun ≥ 15% → stok aman. Risiko kurang = (sisa + rencana beli) di bawah kebutuhan saat penjualan setinggi batas atas kisaran (lebar kisaran antar kategori digabung akar jumlah kuadrat); kekurangan < max(3 potong, 5%) dianggap aman | Saran harus bisa dipertanggungjawabkan dari angka yang terlihat (tanpa model baru) dan tidak memperlambat Beranda. Diuji end-to-end lokal: 8 halaman lain identik, Beranda hanya bertambah panel, waktu respons sama | Berlaku (T-46); aturan dibuat umum untuk semua item di D-41 (sisa freezer → "tidak perlu beli") |
+| D-41 | 9 Des 2026 | **Bahan & Beranda untuk semua item (T-43 tahap 2b-2 + tampilan tahap 2).** (1) Rekomendasi beli semua item dalam **satuan beli** (7 kg, 2 pack, 1 pak), dikelompokkan bahan baku / perlengkapan; (2) kartu stok untuk **semua item dipantau**: belanja dalam satuan beli (+ isi asli opsional bila isinya tidak tetap), **sisa stok** boleh campuran kemasan utuh + satuan pakai (2 pack + 3 sachet); kata "freezer" diganti "sisa stok" / "stok tersedia"; (3) **stok berjalan**: sisa tidak wajib dihitung setiap hari — angka yang dipakai = hitungan terakhir + belanja − pemakaian (tampil "±" / "perkiraan"); (4) Beranda: kartu utama = daftar belanja (jumlah item + 5 item teratas), statistik "Food waste" (jumlah catatan + item dengan tingkat tertinggi) dan "Selisih stok" (jumlah item yang selisihnya ≥ 3 biji / 5% pemakaian); saran hari ini memakai semua item; (5) baca stok dari kolom 0005, baris yang ditulis versi lama (kolom 0005 kosong) dibaca dari kolom lama; simpan menulis kolom 0005 + kolom lama untuk item ayam (masa transisi); forecast membaca sisa dengan cara yang sama. `stock.ts` & `recommend.ts` dihapus | Klien: sistem harus umum (saos, mayones, styrofoam tidak masuk freezer), Beranda terlalu fokus ayam; coaching: tampilan lebih visual, teks dikurangi. Angka ayam identik dengan versi sebelumnya (7 kg besok; kartu 6 Des 51/50/1, lebih 9 potong). Diuji end-to-end lokal: Prediksi/Rekap/Waste/Pengaturan/Lainnya/Import identik, simpan stok 4 item (desimal koma, sisa campuran, kolom lama ayam) lalu muat ulang cocok | Berlaku (T-43) |
 | D-35 | 26 Okt 2026 | Food waste (T-21) disimpan ke `food_waste` tanpa migrasi; halaman Waste **selalu data warung** (seperti Rekap), Beranda memakai waste dataset yang tampil. Ayam terbuang dihitung dari catatan bahan ayam + porsi × resep; "tidak tercatat" = selisih stok − waste ayam tercatat. Data simulasi ikut punya waste: sebagian ayam "tidak tercatat" (binomial 70%) dicatat sebagai porsi geprek bakar tidak laku / dada rusak, + kentang tidak laku 10% hari, dengan RNG terpisah sehingga penjualan & stok seed 42 tidak berubah. Modul pratinjau `demo-data.ts`, `preview.ts`, `preview-forecast.ts` dihapus | Waste adalah bukti dampak (PRD G4, poin "efisiensi & keberlanjutan" klien). Mengurangkan waste dari selisih memisahkan pemborosan yang tercatat dari yang benar-benar hilang. Waste simulasi ≤ ayam tidak tercatat menjaga stok demo tetap konsisten | Berlaku |
 | D-34 | 25 Okt 2026 | **Rekap hanya rekap porsi**: kartu stok ayam pindah ke halaman **Bahan** (bersama rekomendasi beli, dengan navigasi tanggal sendiri), kartu Prediksi + Hitung ulang hanya di halaman **Prediksi**. `saveRekap` tidak lagi menerima stok. Bahan tetap bisa dilihat tanpa PIN; bagian catat stok minta PIN | Penjualan kemungkinan masuk dari kasir Ketoko (import), jadi Rekap jadi cadangan; pengguna cukup ke Bahan untuk belanja & sisa tanpa membuka Rekap. Rekomendasi "beli X kg" bersebelahan dengan isian "Dibeli … kg". Usulan Fillian | Berlaku |
 | D-33 | 25 Okt 2026 | **Ridge jadi model utama** untuk setiap kategori dengan ≥ 28 hari data; `alpha` dipilih per kategori lewat backtest (1/3/10/30/100). `ma7` hanya cadangan (< 28 hari) dan pembanding yang ditampilkan ("cara biasa"). `snaive` dan aturan "seri < 1 poin → model sederhana" dihapus. Response menambah `baseline_error_pct`, `alpha`, `factors`; halaman Prediksi menampilkan "Faktor yang dipelajari" (|pengaruh| ≥ maks(0,5 porsi, 5% rata-rata prediksi)) | Klien meminta machine learning yang belajar dari pola historis (hari, tanggal, kondisi); aturan lama sering memilih rata-rata 7 hari sehingga ML "tidak terlihat". Uji di simulasi 120 hari: dengan alpha per kategori, Ridge ≤ rata-rata 7 hari di 10/12 kategori (mis. geprek bakar 18,8% vs 18,9%, spesial 53,3% vs 74,6%); kalah tipis di lele 49,0% vs 44,9% dan bakso 47,0% vs 45,6% (non-ayam, ±0,15 porsi/hari). Diputuskan Fillian | Berlaku; mengganti bagian pemilihan model D-10 (metrik WAPE tetap) |

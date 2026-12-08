@@ -211,6 +211,21 @@ export type StockDay = {
   used: number | null;
 };
 
+/** Dibeli dalam satuan stok: isi asli jika dicatat, selain itu jumlah beli × isi per satuan beli. */
+export function boughtInStockUnits(
+  entry: Pick<StockEntry, "boughtQty" | "boughtUnits">,
+  conversion: number,
+  contentVaries: boolean,
+  whole: boolean,
+): { bought: number; estimated: boolean } {
+  if (entry.boughtUnits !== null) return { bought: entry.boughtUnits, estimated: false };
+  if (entry.boughtQty !== null && entry.boughtQty > 0) {
+    const raw = entry.boughtQty * conversion;
+    return { bought: whole ? Math.round(raw) : round2(raw), estimated: contentVaries };
+  }
+  return { bought: 0, estimated: false };
+}
+
 export function computeStockDay(input: {
   previousLeftover: number | null;
   entry: StockEntry;
@@ -223,14 +238,7 @@ export function computeStockDay(input: {
   usedByRecap: number | null;
 }): StockDay {
   const { previousLeftover, entry, conversion, contentVaries, whole, usedByRecap } = input;
-  let bought = 0;
-  let estimated = false;
-  if (entry.boughtUnits !== null) bought = entry.boughtUnits;
-  else if (entry.boughtQty !== null && entry.boughtQty > 0) {
-    const raw = entry.boughtQty * conversion;
-    bought = whole ? Math.round(raw) : round2(raw);
-    estimated = contentVaries;
-  }
+  const { bought, estimated } = boughtInStockUnits(entry, conversion, contentVaries, whole);
   const conversionToday =
     entry.boughtQty && entry.boughtQty > 0 && entry.boughtUnits !== null ? entry.boughtUnits / entry.boughtQty : null;
   const available = previousLeftover === null ? null : round2(previousLeftover + bought);
@@ -432,4 +440,89 @@ export function itemNeeds(input: {
     });
   }
   return out;
+}
+
+export type RunningStock = {
+  /** Perkiraan stok saat tutup pada tanggal `end` (satuan stok). */
+  value: number;
+  /** Tanggal sisa terakhir yang benar-benar dihitung (stok opname / sisa harian). */
+  countedDate: string;
+  /** True jika ada belanja/pemakaian sesudah tanggal hitung → angka perkiraan, bukan hasil hitung. */
+  estimated: boolean;
+};
+
+/**
+ * Stok berjalan (T-43 2b-2): sisa tidak wajib dihitung setiap hari. Mulai dari sisa terakhir yang dihitung,
+ * lalu tiap hari sesudahnya + dibeli − terpakai, sampai `end`. Hari tutup tidak mengurangi stok.
+ * Null jika belum pernah ada sisa yang dihitung.
+ * @param usedOn pemakaian pada tanggal itu (rekap × resep, atau rata-rata pemakaian); null = tidak diketahui (0)
+ */
+export function runningStock(input: {
+  end: string;
+  entries: ReadonlyMap<string, StockEntry>;
+  closed: ReadonlySet<string>;
+  conversion: number;
+  contentVaries: boolean;
+  whole: boolean;
+  usedOn: (date: string) => number | null;
+}): RunningStock | null {
+  const counted = latestLeftover(input.entries, input.end);
+  if (!counted) return null;
+  let value = counted.value;
+  let estimated = false;
+  for (let d = addDays(counted.date, 1); d <= input.end; d = addDays(d, 1)) {
+    const entry = input.entries.get(d);
+    const { bought } = entry
+      ? boughtInStockUnits(entry, input.conversion, input.contentVaries, input.whole)
+      : { bought: 0 };
+    const used = input.closed.has(d) ? 0 : (input.usedOn(d) ?? 0);
+    if (bought !== 0 || used !== 0) estimated = true;
+    value += bought - used;
+  }
+  value = Math.max(0, round2(value));
+  return { value: input.whole ? Math.round(value) : value, countedDate: counted.date, estimated };
+}
+
+/** Baris `daily_stock` (kolom 0005 + kolom lama). */
+export type StockRow = {
+  bought_qty?: number | string | null;
+  bought_units?: number | string | null;
+  leftover?: number | string | null;
+  bought_kg?: number | string | null;
+  bought_pieces?: number | string | null;
+  leftover_pieces?: number | string | null;
+};
+
+const toNum = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
+
+/**
+ * Isi stok dari satu baris. Baris yang ditulis versi aplikasi lama (kolom 0005 kosong semua) dibaca dari kolom lama,
+ * supaya catatan stok ayam sebelum pindah ke kolom baru tetap terhitung.
+ */
+export function entryFromRow(r: StockRow): StockEntry {
+  const fresh = { boughtQty: toNum(r.bought_qty), boughtUnits: toNum(r.bought_units), leftover: toNum(r.leftover) };
+  if (fresh.boughtQty !== null || fresh.boughtUnits !== null || fresh.leftover !== null) return fresh;
+  return { boughtQty: toNum(r.bought_kg), boughtUnits: toNum(r.bought_pieces), leftover: toNum(r.leftover_pieces) };
+}
+
+/** Kolom `daily_stock` yang dibaca `entryFromRow`. */
+export const STOCK_ROW_COLUMNS = "bought_qty, bought_units, leftover, bought_kg, bought_pieces, leftover_pieces";
+
+const fitsLegacy = (v: number | null, max: number, whole: boolean) =>
+  v === null || (v >= 0 && v <= max && (!whole || Number.isInteger(v)));
+
+/**
+ * Kolom lama (0004) untuk item ayam selama masa transisi D-36 (dibaca forecast & versi aplikasi sebelumnya).
+ * Diisi hanya bila nilainya muat di aturan lama (kg ≤ 500, potong bulat ≤ 5000); selain itu kosong.
+ */
+export function legacyStockColumns(
+  isChicken: boolean,
+  e: StockEntry,
+): { bought_kg: number | null; bought_pieces: number | null; leftover_pieces: number | null } {
+  const none = { bought_kg: null, bought_pieces: null, leftover_pieces: null };
+  if (!isChicken) return none;
+  if (!fitsLegacy(e.boughtQty, 500, false) || !fitsLegacy(e.boughtUnits, 5000, true) || !fitsLegacy(e.leftover, 5000, true)) {
+    return none;
+  }
+  return { bought_kg: e.boughtQty, bought_pieces: e.boughtUnits, leftover_pieces: e.leftover };
 }

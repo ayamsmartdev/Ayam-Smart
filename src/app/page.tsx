@@ -1,5 +1,6 @@
 import { SalesChartLazy } from "@/components/charts/sales-chart-lazy";
 import { AdvicePanel } from "@/components/dashboard/advice-panel";
+import { ItemAvatar } from "@/components/dashboard/item-avatar";
 import { DatabaseDown } from "@/components/dataset/database-down";
 import { ForecastNotice } from "@/components/dataset/forecast-notice";
 import { RecalculateButton } from "@/components/dataset/recalculate-button";
@@ -8,9 +9,14 @@ import { GroupedList, ListRow } from "@/components/ui/grouped-list";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelTitle } from "@/components/ui/panel";
 import { buildAdvice } from "@/lib/advice";
+import { isNotableDiff } from "@/lib/dashboard";
 import { loadDashboardPage } from "@/lib/data/dashboard";
 import { formatDayLong, formatDayMonth, relativeDayLabel, todayWIB } from "@/lib/date";
-import { formatNumber, formatPercent } from "@/lib/format";
+import { formatNumber, formatPercent, formatQuantity } from "@/lib/format";
+import { isWholeUnit } from "@/lib/units";
+
+/** Baris belanja yang tampil di Beranda; sisanya di halaman Bahan. */
+const HERO_ROWS = 5;
 
 // Membaca database → selalu dirender saat dibuka (D-19).
 export const dynamic = "force-dynamic";
@@ -27,12 +33,29 @@ export default async function BerandaPage() {
     );
   }
   const { snapshot: s } = page;
-  const chicken = s.needs.focus.find((n) => n.ingredient.isChicken && n.buyKg !== null);
+  // Belanja hari fokus: item dipantau dulu, lalu bahan baku sebelum perlengkapan, lalu nama.
+  const toBuy = s.needs.focus
+    .filter((n) => n.buyQty > 0)
+    .sort(
+      (a, b) =>
+        Number(b.item.trackStock) - Number(a.item.trackStock) ||
+        (a.item.kind === b.item.kind ? 0 : a.item.kind === "bahan" ? -1 : 1) ||
+        a.item.name.localeCompare(b.item.name, "id"),
+    );
+  const hasNeeds = s.focusDate !== null && s.needs.focus.length > 0;
+  const focusRel = s.focusDate ? relativeDayLabel(s.focusDate, today) : "";
+  // "Belanja untuk besok · Kamis, 10 Desember"; untuk hari lain cukup "Belanja untuk Sabtu, 12 Desember".
+  const focusHeading = s.focusDate
+    ? focusRel === "Besok" || focusRel === "Hari ini"
+      ? `Belanja untuk ${focusRel.toLowerCase()} · ${formatDayLong(s.focusDate)}`
+      : `Belanja untuk ${formatDayLong(s.focusDate)}`
+    : "";
   const focusTotal = s.focusDate ? s.totalPoints.find((p) => p.date === s.focusDate)?.predicted : undefined;
-  const leftover = chicken ? s.leftovers.find((l) => l.ingredientId === chicken.ingredient.id) : undefined;
-  const untracked = s.stats.stockDiff?.untracked ?? null;
-  // Negatif = stok yang dihitung lebih banyak dari perkiraan (mis. isi per kg di atas rata-rata) → ditampilkan sebagai "Stok lebih".
-  const surplus = untracked !== null && untracked < 0;
+  const notable = s.stats.stockCheck
+    .filter(isNotableDiff)
+    .sort((a, b) => Math.abs(b.untracked) / Math.max(b.used, 1) - Math.abs(a.untracked) / Math.max(a.used, 1));
+  const topWaste = s.stats.waste.items[0];
+  const qty = (v: number, unit: string) => formatQuantity(isWholeUnit(unit) ? Math.round(v) : Math.round(v * 100) / 100, unit);
   const change = s.stats.soldPrev7 > 0 ? ((s.stats.sold7 - s.stats.soldPrev7) / s.stats.soldPrev7) * 100 : null;
   const ranked = [...s.categories].sort((a, b) => b.last7 - a.last7);
   const top = Math.max(ranked[0]?.last7 ?? 0, 1);
@@ -58,23 +81,39 @@ export default async function BerandaPage() {
         <div className="grid gap-5 lg:grid-cols-[1.4fr_1fr]">
           <div className="space-y-5">
             <Panel variant="hero" aria-labelledby="hero-title">
-              {s.focusDate && chicken ? (
+              {hasNeeds ? (
                 <>
                   <p id="hero-title" className="text-[15px] font-medium text-ink-soft">
-                    {relativeDayLabel(s.focusDate, today)}, {formatDayLong(s.focusDate)}
+                    {focusHeading}
                   </p>
-                  <p className="mt-3 text-[19px] font-semibold leading-snug sm:text-[22px]">
-                    Beli{" "}
-                    <span className="text-brand-gradient align-[-0.08em] text-[64px] font-extrabold leading-none tracking-tight tabular-nums sm:text-[80px]">
-                      {formatNumber(chicken.buyKg ?? 0, 0, 1)}
-                    </span>{" "}
-                    <span className="whitespace-nowrap">kg {chicken.ingredient.name.toLowerCase()}</span>
-                  </p>
-                  <p className="mt-3 max-w-prose text-[15px] leading-relaxed text-ink-soft">
-                    Untuk {formatNumber(chicken.recommended)} potong (sudah termasuk cadangan {s.bufferPct}%)
-                    {leftover && chicken.stockUsed > 0 ? `, dikurangi sisa freezer ${formatNumber(chicken.stockUsed)} potong (${formatDayMonth(leftover.date)})` : ""}
-                    , ±{formatNumber(chicken.ingredient.piecesPerKg ?? 0, 0, 1)} potong/kg. Perkiraan terjual{" "}
-                    {formatNumber(Math.round(focusTotal ?? 0))} porsi semua kategori.
+                  {toBuy.length > 0 ? (
+                    <>
+                      <p className="mt-2 flex items-baseline gap-2.5">
+                        <span className="text-brand-gradient text-[48px] font-extrabold leading-none tracking-tight tabular-nums sm:text-[56px]">
+                          {toBuy.length}
+                        </span>
+                        <span className="text-[18px] font-semibold sm:text-[20px]">item perlu dibeli</span>
+                      </p>
+                      <ul className="mt-4 divide-y divide-line/70 rounded-panel bg-white/50 ring-1 ring-line/60">
+                        {toBuy.slice(0, HERO_ROWS).map((n) => (
+                          <li key={n.item.id} className="flex items-center gap-3 px-3 py-2.5">
+                            <ItemAvatar name={n.item.name} kind={n.item.kind} className="size-8 text-[13px]" />
+                            <span className="min-w-0 flex-1 truncate text-[15px] font-medium">{n.item.name}</span>
+                            <span className="shrink-0 text-[17px] font-bold tabular-nums">
+                              {formatQuantity(n.buyQty, n.buyUnit)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                      {toBuy.length > HERO_ROWS ? (
+                        <p className="mt-2 px-1 text-[14px] text-ink-soft">+{toBuy.length - HERO_ROWS} item lainnya di halaman Bahan</p>
+                      ) : null}
+                    </>
+                  ) : (
+                    <p className="mt-3 text-[19px] font-semibold">Stok cukup, tidak perlu belanja.</p>
+                  )}
+                  <p className="mt-3 text-[14px] text-ink-soft">
+                    Perkiraan terjual {formatNumber(Math.round(focusTotal ?? 0))} porsi · cadangan {s.bufferPct}%
                   </p>
                 </>
               ) : (
@@ -85,7 +124,7 @@ export default async function BerandaPage() {
                   <p className="mt-1 max-w-prose text-[15px] text-ink-soft">
                     {s.forecast
                       ? `Prediksi terakhir untuk ${formatDayMonth(s.forecast.startDate)}–${formatDayMonth(s.forecast.endDate)}. Hitung ulang dari data terbaru.`
-                      : "Hitung prediksi dari data yang ada untuk melihat rekomendasi beli ayam."}
+                      : "Hitung prediksi dari data yang ada untuk melihat daftar belanja."}
                   </p>
                   <div className="mt-4">
                     <RecalculateButton returnTo="/" label="Hitung prediksi" />
@@ -95,7 +134,7 @@ export default async function BerandaPage() {
               <div className="mt-4">
                 <ForecastNotice s={s} />
               </div>
-              {s.focusDate && chicken ? (
+              {hasNeeds ? (
                 <div className="mt-5 flex flex-wrap gap-2.5">
                   <LinkButton href="/bahan">Lihat semua bahan</LinkButton>
                   <LinkButton href="/prediksi" variant="secondary">
@@ -139,23 +178,25 @@ export default async function BerandaPage() {
                     valueClass: "",
                   },
                   {
-                    label: "Food waste ayam",
-                    value: formatNumber(s.stats.waste.pieces, 0, 1),
-                    note:
-                      s.stats.waste.ratePct === null
-                        ? "potong tercatat"
-                        : `potong, ${formatPercent(s.stats.waste.ratePct)} ayam terpakai`,
+                    label: "Food waste",
+                    value: formatNumber(s.stats.waste.records),
+                    note: topWaste
+                      ? `catatan · ${topWaste.name.toLowerCase()} ${topWaste.ratePct !== null ? formatPercent(topWaste.ratePct) : qty(topWaste.qty, topWaste.unit)}`
+                      : "catatan",
                     noteClass: "text-ink-soft",
-                    valueClass: s.stats.waste.pieces > 0 ? "text-sambal-700" : "",
+                    valueClass: s.stats.waste.records > 0 ? "text-sambal-700" : "",
                   },
                   {
-                    label: surplus ? "Stok lebih" : "Tidak tercatat",
-                    value: untracked === null ? "—" : formatNumber(Math.abs(untracked), 0, 1),
-                    note: s.stats.stockDiff
-                      ? `potong${surplus ? " di atas perkiraan" : ""}, dari ${s.stats.stockDiff.days} hari stok`
-                      : "isi belanja & sisa",
+                    label: "Selisih stok",
+                    value: s.stats.stockCheck.length === 0 ? "—" : notable.length === 0 ? "Cocok" : `${notable.length} item`,
+                    note:
+                      s.stats.stockCheck.length === 0
+                        ? "isi belanja & sisa stok"
+                        : notable.length === 0
+                          ? `${s.stats.stockCheck.length} item dipantau`
+                          : `${notable[0].name.toLowerCase()} ${notable[0].untracked > 0 ? "kurang" : "lebih"} ${qty(Math.abs(notable[0].untracked), notable[0].unit)}`,
                     noteClass: "text-ink-soft",
-                    valueClass: untracked !== null && untracked > 0 ? "text-kriuk-700" : "",
+                    valueClass: notable.length > 0 ? "text-kriuk-700" : s.stats.stockCheck.length > 0 ? "text-daun-600" : "",
                   },
                 ].map((item) => (
                   <div
@@ -172,11 +213,11 @@ export default async function BerandaPage() {
                   </div>
                 ))}
               </dl>
-              <p className="mt-2 px-1 text-[13px] leading-relaxed text-ink-soft">
-                {surplus
-                  ? "Stok lebih = sisa ayam yang dihitung lebih banyak dari perkiraan, biasanya karena isi per kg saat belanja di atas rata-rata."
-                  : "Tidak tercatat = selisih stok ayam yang tidak ada di rekap maupun catatan food waste (dipakai sendiri, waste yang belum dicatat, atau salah hitung)."}
-              </p>
+              {notable.length > 0 ? (
+                <p className="mt-2 px-1 text-[13px] leading-relaxed text-ink-soft">
+                  Kurang = tidak ada di rekap maupun food waste. Lebih = sisa di atas hitungan.
+                </p>
+              ) : null}
             </section>
 
             <GroupedList title="Kategori terlaris, 7 hari" footer="Dari rekap harian warung.">

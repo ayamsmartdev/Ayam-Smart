@@ -5,11 +5,12 @@ import { LinkButton } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel } from "@/components/ui/panel";
 import { loadDashboardPage } from "@/lib/data/dashboard";
-import { DATASET, getRekap, getStockIngredients, parseRekapDate } from "@/lib/data/rekap";
+import { DATASET, getRekap, parseRekapDate } from "@/lib/data/rekap";
+import { getStockDay, getStockItems } from "@/lib/data/stock";
 import { getWasteFacts } from "@/lib/data/waste";
 import { formatDayLong, formatDayMonth, relativeDayLabel, todayWIB } from "@/lib/date";
+import { wasteUnitsByDate } from "@/lib/inventory";
 import { isPinVerified } from "@/lib/pin";
-import { chickenWasteByDate } from "@/lib/waste";
 import { NeedsView } from "./needs-view";
 import { StockSection } from "./stock-section";
 
@@ -19,15 +20,29 @@ export const dynamic = "force-dynamic";
 /** Data kartu stok (dataset aktif, D-37); null jika database tidak terjangkau. */
 async function loadStock(date: string) {
   try {
-    const [ingredients, rekap, waste] = await Promise.all([
-      getStockIngredients(date),
+    const [items, rekap, day, waste] = await Promise.all([
+      getStockItems(date),
       getRekap(date),
+      getStockDay(date),
       getWasteFacts(DATASET, date, date),
     ]);
-    const wasteByIngredient = Object.fromEntries(
-      ingredients.map((i) => [i.id, chickenWasteByDate(waste, i.id, i.qtyPerPortionByMenu).get(date) ?? 0]),
+    const wasteByItem = Object.fromEntries(
+      items.map((i) => [i.id, wasteUnitsByDate(waste, i.id, i.perPortion).get(date) ?? 0]),
     );
-    return { ingredients, rekap, wasteByIngredient };
+    // Kolom khusus server tidak dikirim ke komponen browser.
+    const cardItems = items.map((i) => ({
+      id: i.id,
+      name: i.name,
+      unit: i.unit,
+      kind: i.kind,
+      purchaseUnit: i.purchaseUnit,
+      unitsPerPurchase: i.unitsPerPurchase,
+      contentVaries: i.contentVaries,
+      trackStock: i.trackStock,
+      perPortion: i.perPortion,
+      conversion: i.conversion,
+    }));
+    return { items: cardItems, rekap, day, wasteByItem };
   } catch {
     return null;
   }
@@ -39,7 +54,7 @@ export default async function BahanPage({ searchParams }: PageProps<"/bahan">) {
   const stockDate = parseRekapDate(tanggal, today) ?? today;
   const pinOk = await isPinVerified();
   const [page, stock] = await Promise.all([loadDashboardPage(today), pinOk ? loadStock(stockDate) : Promise.resolve(null)]);
-  const header = <PageHeader title="Bahan" subtitle="Rekomendasi beli dan catatan stok ayam" />;
+  const header = <PageHeader title="Bahan" subtitle="Rekomendasi beli dan catatan stok" />;
   if (!page) {
     return (
       <>
@@ -75,7 +90,7 @@ export default async function BahanPage({ searchParams }: PageProps<"/bahan">) {
                     ? `${formatDayMonth(s.needs.weekRange[0])}–${formatDayMonth(s.needs.weekRange[1])}`
                     : "7 hari ke depan"
                 }
-                leftovers={s.leftovers.map((l) => ({ ...l, dateLabel: formatDayMonth(l.date) }))}
+                stock={s.leftovers.map((l) => ({ ...l, dateLabel: formatDayMonth(l.date) }))}
               />
               <ForecastNotice s={s} />
             </div>
@@ -102,10 +117,10 @@ export default async function BahanPage({ searchParams }: PageProps<"/bahan">) {
         {!pinOk ? (
           <Panel aria-labelledby="stok-title">
             <h2 id="stok-title" className="text-[17px] font-semibold tracking-tight">
-              Catat stok ayam
+              Catat stok
             </h2>
             <p className="mt-1 max-w-prose text-[15px] text-ink-soft">
-              Belanja dan sisa ayam di freezer dicatat di sini. Masukkan PIN untuk mengisi.
+              Belanja dan sisa stok dicatat di sini. Masukkan PIN untuk mengisi.
             </p>
             <LinkButton href="/pin?next=/bahan" className="mt-4">
               Masukkan PIN
@@ -113,13 +128,13 @@ export default async function BahanPage({ searchParams }: PageProps<"/bahan">) {
           </Panel>
         ) : !stock ? (
           <DatabaseDown what="Catatan stok" />
-        ) : stock.ingredients.length === 0 ? (
+        ) : stock.items.length === 0 ? (
           <Panel aria-labelledby="stok-title">
             <h2 id="stok-title" className="text-[17px] font-semibold tracking-tight">
-              Catat stok ayam
+              Catat stok
             </h2>
             <p className="mt-1 max-w-prose text-[15px] text-ink-soft">
-              Belum ada bahan yang dibeli per kg. Tandai bahan ayam di Menu &amp; resep → Bahan.
+              Belum ada item yang dipantau. Aktifkan &quot;Pantau stok&quot; di Menu &amp; resep → Bahan &amp; perlengkapan.
             </p>
             <LinkButton href="/pengaturan" variant="secondary" className="mt-4">
               Buka Menu &amp; resep
@@ -128,15 +143,22 @@ export default async function BahanPage({ searchParams }: PageProps<"/bahan">) {
         ) : (
           <StockSection
             key={stockDate}
-            ingredients={stock.ingredients}
+            items={stock.items}
             date={stockDate}
             today={today}
-            stockByIngredient={stock.rekap.stockByIngredient}
-            previousLeftover={stock.rekap.previousLeftoverByIngredient}
+            entries={stock.day.entries}
+            previousLeftover={stock.day.previousLeftover}
             qtyByMenu={stock.rekap.qtyByMenu}
             closed={stock.rekap.closed}
-            stockSavedAt={stock.rekap.stockSavedAt}
-            wasteByIngredient={stock.wasteByIngredient}
+            stockSavedAt={stock.day.savedAt}
+            wasteByItem={stock.wasteByItem}
+            estimates={
+              stockDate === today
+                ? Object.fromEntries(
+                    s.leftovers.map((l) => [l.ingredientId, { qty: l.qty, dateLabel: formatDayMonth(l.date), estimated: l.estimated }]),
+                  )
+                : undefined
+            }
           />
         )}
       </div>

@@ -1,10 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { getActiveMenus, getStockIngredients, DATASET, parseRekapDate } from "@/lib/data/rekap";
+import { getActiveMenus, DATASET, parseRekapDate } from "@/lib/data/rekap";
+import { getStockItems } from "@/lib/data/stock";
 import { runForecast } from "@/lib/forecast-client";
+import { cleanStockEntries, legacyStockColumns, type StockEntryInput } from "@/lib/inventory";
 import { isPinVerified } from "@/lib/pin";
-import { cleanStockInput, type StockInputItem } from "@/lib/stock";
 import { getSupabase } from "@/lib/supabase-server";
 
 export type SaveRekapInput = {
@@ -22,18 +23,22 @@ const NEED_PIN = { ok: false, needPin: true, error: "Sesi PIN habis. Masukkan PI
 const DB_DOWN = { ok: false, error: "Belum tersimpan karena database tidak terjangkau. Coba lagi." } as const;
 
 type Supabase = ReturnType<typeof getSupabase>;
-type CleanStock = Extract<ReturnType<typeof cleanStockInput>, { ok: true }>;
+type CleanStock = Extract<ReturnType<typeof cleanStockEntries>, { ok: true }>;
 
-/** Tulis stok yang sudah divalidasi: baris terisi di-upsert, baris dikosongkan dihapus. */
-async function writeStock(supabase: Supabase, date: string, stock: CleanStock) {
+/**
+ * Tulis stok yang sudah divalidasi: baris terisi di-upsert (kolom 0005 + kolom lama untuk item ayam selama
+ * masa transisi D-36), baris dikosongkan dihapus.
+ */
+async function writeStock(supabase: Supabase, date: string, stock: CleanStock, chickenIds: ReadonlySet<string>) {
   if (stock.upserts.length > 0) {
     const rows = stock.upserts.map((s) => ({
       dataset: DATASET,
       stock_date: date,
-      ingredient_id: s.ingredientId,
-      bought_kg: s.boughtKg,
-      bought_pieces: s.boughtPieces,
-      leftover_pieces: s.leftover,
+      ingredient_id: s.itemId,
+      bought_qty: s.boughtQty,
+      bought_units: s.boughtUnits,
+      leftover: s.leftover,
+      ...legacyStockColumns(chickenIds.has(s.itemId), s),
     }));
     const up = await supabase.from("daily_stock").upsert(rows, { onConflict: "dataset,stock_date,ingredient_id" });
     if (up.error) throw up.error;
@@ -58,23 +63,19 @@ async function refreshForecast(): Promise<{ ok: boolean; message: string }> {
   return outcome.ok ? { ok: true, message: outcome.message } : { ok: false, message: outcome.error };
 }
 
-async function validStock(date: string, raw: unknown) {
-  const ingredients = await getStockIngredients(date);
-  return cleanStockInput(raw, new Set(ingredients.map((i) => i.id)));
-}
-
 /**
  * Simpan stok saja (belanja pagi/siang atau sisa saat tutup), terpisah dari rekap porsi (D-29).
  */
-export async function saveStock(input: { date: string; stock: StockInputItem[] }): Promise<SaveRekapResult> {
+export async function saveStock(input: { date: string; stock: StockEntryInput[] }): Promise<SaveRekapResult> {
   if (!(await isPinVerified())) return NEED_PIN;
   const date = parseRekapDate(input?.date);
   if (!date) return { ok: false, error: "Tanggal tidak valid atau lebih dari 30 hari lalu." };
   try {
-    const stock = await validStock(date, input.stock);
+    const items = await getStockItems(date);
+    const stock = cleanStockEntries(input.stock, new Map(items.map((i) => [i.id, i])));
     if (!stock.ok) return stock;
-    await writeStock(getSupabase(), date, stock);
-    // Sisa freezer & potong/kg ikut menentukan rekomendasi beli dan selisih stok di Beranda/Bahan.
+    await writeStock(getSupabase(), date, stock, new Set(items.filter((i) => i.isChicken).map((i) => i.id)));
+    // Sisa stok & isi per kemasan ikut menentukan rekomendasi beli dan selisih stok di Beranda/Bahan.
     for (const path of ["/rekap", "/bahan", "/"]) revalidatePath(path);
     return { ok: true, savedAt: new Date().toISOString() };
   } catch {
@@ -86,8 +87,8 @@ export async function saveStock(input: { date: string; stock: StockInputItem[] }
  * Simpan rekap satu tanggal sebagai data nyata.
  * - Buka: semua kategori aktif di-upsert, termasuk yang 0 (0 = terjual nol, bukan "belum direkap").
  * - Tutup: rekap porsi tanggal itu dihapus dan ditandai 'tutup' (dikeluarkan dari prediksi).
- *   Stok TIDAK dihapus: isi freezer tetap ada walau warung tutup (D-29).
- * - Stok ayam disimpan terpisah lewat `saveStock` (halaman Bahan).
+ *   Stok TIDAK dihapus: stok tetap ada walau warung tutup (D-29).
+ * - Stok disimpan terpisah lewat `saveStock` (halaman Bahan).
  * - Setelah tersimpan, prediksi dihitung ulang; hasilnya dilaporkan di `forecast` (§5).
  */
 export async function saveRekap(input: SaveRekapInput): Promise<SaveRekapResult> {

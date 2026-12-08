@@ -2,9 +2,10 @@
  * Panel "Saran hari ini" di Beranda (T-46): saran singkat berbasis aturan dari angka Beranda yang sudah ada.
  * Murni (tanpa database, tanpa query tambahan) — hanya membaca `DashboardSnapshot`.
  */
-import type { DashboardSnapshot } from "@/lib/dashboard";
+import { type DashboardSnapshot, isNotableDiff } from "@/lib/dashboard";
 import { formatDayShort, relativeDayLabel } from "@/lib/date";
-import { formatNumber, formatPercent } from "@/lib/format";
+import { formatNumber, formatPercent, formatQuantity } from "@/lib/format";
+import { isWholeUnit } from "@/lib/units";
 
 export type AdviceTone = "warn" | "good" | "info";
 
@@ -19,7 +20,7 @@ export type AdviceItem = {
     | "quiet"
     | "normal"
     | "peak"
-    | "leftover"
+    | "covered"
     | "trend-down";
   tone: AdviceTone;
   title: string;
@@ -30,15 +31,11 @@ export type AdviceItem = {
 
 /** Selisih dari rata-rata harian yang dianggap "lebih ramai / lebih sepi". */
 export const DAY_CHANGE_PCT = 15;
-/** Food waste ayam (% ayam terpakai) yang dianggap tinggi. */
+/** Food waste satu item (% dari item itu yang terpakai) yang dianggap tinggi. */
 export const WASTE_HIGH_PCT = 5;
-/** Potong ayam tidak tercatat (7 hari) yang mulai perlu dicek. */
-export const UNTRACKED_MIN_PIECES = 3;
-/** Sisa freezer (dibanding kebutuhan hari fokus) yang dianggap banyak. */
-export const LEFTOVER_HIGH_RATIO = 0.5;
 /** Penurunan penjualan 7 hari vs 7 hari sebelumnya yang perlu diperhatikan. */
 export const TREND_DOWN_PCT = 15;
-/** Kekurangan minimal (potong, dan % dari kebutuhan saat ramai) sebelum diberi peringatan; di bawahnya dianggap aman. */
+/** Kekurangan minimal (3 untuk satuan per biji, dan 5% dari kebutuhan saat ramai) sebelum diberi peringatan. */
 export const RISK_MIN_PIECES = 3;
 export const RISK_MIN_PCT = 5;
 export const MAX_ADVICE = 4;
@@ -51,7 +48,7 @@ const ORDER: AdviceItem["id"][] = [
   "quiet",
   "normal",
   "peak",
-  "leftover",
+  "covered",
   "trend-down",
   "risk-safe",
 ];
@@ -78,6 +75,13 @@ export function upperRatio(s: Pick<DashboardSnapshot, "categories">, date: strin
   return (predicted + Math.sqrt(spread2)) / predicted;
 }
 
+/** Bilangan bulat untuk satuan per biji (ke atas, atau ke bawah untuk "yang tersedia"); berat/volume dibulatkan wajar. */
+function roundFor(value: number, unit: string, down = false): number {
+  if (isWholeUnit(unit)) return down ? Math.floor(value) : Math.ceil(value - 1e-9);
+  // Berat/volume: bulat untuk angka ≥ 10 (424 g, bukan 424,11 g), 2 desimal untuk angka kecil.
+  return Math.abs(value) >= 10 ? Math.round(value) : Math.round(value * 100) / 100;
+}
+
 /** Label hari di tengah kalimat: "besok", "hari ini", atau nama hari apa adanya ("Sabtu"). */
 function inlineDay(label: string): string {
   return label === "Besok" || label === "Hari ini" || label === "Kemarin" ? label.toLowerCase() : label;
@@ -90,25 +94,31 @@ export function buildAdvice(s: DashboardSnapshot): AdviceItem[] {
   const dayLabel = focus ? relativeDayLabel(focus, s.today) : "";
   const avg = s.stats.avgPerDay7;
 
-  // ── Risiko stok ayam di hari fokus: tersedia (sisa + beli) vs kebutuhan saat penjualan setinggi batas atas ──
+  // ── Risiko kurang di hari fokus: tersedia (stok + rencana beli) vs kebutuhan saat penjualan setinggi batas atas ──
   if (focus) {
     const ratio = upperRatio(s, focus);
-    const chicken = s.needs.focus.filter((n) => n.ingredient.isChicken && n.buyKg !== null);
-    if (ratio !== null && chicken.length > 0) {
-      const short = chicken
+    const resep = s.needs.focus.filter((n) => n.basis === "resep");
+    if (ratio !== null && resep.length > 0) {
+      const short = resep
         .map((n) => {
-          const available = n.stockUsed + (n.buyKg ?? 0) * (n.ingredient.piecesPerKg ?? 0);
-          const upper = Math.ceil(n.need * ratio);
-          return { n, available, upper, lack: upper - Math.floor(available) };
+          const whole = isWholeUnit(n.item.unit);
+          const available = n.stockUsed + n.buyQty * n.conversion;
+          const upper = n.need * ratio;
+          const lack = whole ? Math.ceil(upper) - Math.floor(available) : upper - available;
+          const min = Math.max(whole ? RISK_MIN_PIECES : 0, (upper * RISK_MIN_PCT) / 100);
+          return { n, available, upper, lack, share: lack / upper, ok: lack < min || lack <= 0 };
         })
-        .filter((x) => x.lack >= Math.max(RISK_MIN_PIECES, Math.ceil((x.upper * RISK_MIN_PCT) / 100)));
+        .filter((x) => !x.ok)
+        .sort((a, b) => b.share - a.share);
       if (short.length > 0) {
         const x = short[0];
+        const unit = x.n.item.unit;
+        const others = short.length > 1 ? ` (+${short.length - 1} item lain)` : "";
         items.push({
           id: "risk-short",
           tone: "warn",
-          title: `Risiko ${x.n.ingredient.name.toLowerCase()} kurang untuk ${inlineDay(dayLabel)}`,
-          detail: `Kalau ramai, butuh ±${formatNumber(x.upper)} potong; rencana beli cukup ±${formatNumber(Math.floor(x.available))}. Siapkan ±${formatNumber(x.lack)} potong cadangan.`,
+          title: `Risiko ${x.n.item.name.toLowerCase()} kurang untuk ${inlineDay(dayLabel)}${others}`,
+          detail: `Kalau ramai, butuh ±${formatQuantity(roundFor(x.upper, unit), unit)}; rencana cukup ±${formatQuantity(roundFor(x.available, unit, true), unit)}. Siapkan cadangan ±${formatQuantity(roundFor(x.lack, unit), unit)}.`,
           href: "/bahan",
           linkLabel: "Lihat bahan",
         });
@@ -116,20 +126,20 @@ export function buildAdvice(s: DashboardSnapshot): AdviceItem[] {
         items.push({
           id: "risk-safe",
           tone: "good",
-          title: `Stok ayam aman untuk ${inlineDay(dayLabel)}`,
+          title: `Stok aman untuk ${inlineDay(dayLabel)}`,
           detail: "Rencana beli sudah menutup kemungkinan ramai.",
         });
       }
     }
   }
 
-  // ── Food waste ayam tinggi → risiko kelebihan stok ──
-  const wasteRate = s.stats.waste.ratePct;
-  if (wasteRate !== null && wasteRate >= WASTE_HIGH_PCT) {
+  // ── Food waste tinggi → risiko kelebihan stok ──
+  const topWaste = s.stats.waste.items.find((w) => w.ratePct !== null);
+  if (topWaste && topWaste.ratePct !== null && topWaste.ratePct >= WASTE_HIGH_PCT) {
     items.push({
       id: "waste",
       tone: "warn",
-      title: `Ayam terbuang ${formatPercent(wasteRate)} minggu ini`,
+      title: `${topWaste.name} terbuang ${formatPercent(topWaste.ratePct)} minggu ini`,
       detail:
         s.bufferPct > 5
           ? `Cek penyebabnya. Kalau sering tidak laku, turunkan cadangan dari ${s.bufferPct}%.`
@@ -140,13 +150,17 @@ export function buildAdvice(s: DashboardSnapshot): AdviceItem[] {
   }
 
   // ── Selisih stok tidak tercatat ──
-  const untracked = s.stats.stockDiff?.untracked ?? null;
-  if (untracked !== null && untracked >= UNTRACKED_MIN_PIECES) {
+  const untracked = s.stats.stockCheck
+    .filter((c) => c.untracked > 0 && isNotableDiff(c))
+    .sort((a, b) => b.untracked / Math.max(b.used, 1) - a.untracked / Math.max(a.used, 1));
+  if (untracked.length > 0) {
+    const c = untracked[0];
+    const others = untracked.length > 1 ? ` (+${untracked.length - 1} item lain)` : "";
     items.push({
       id: "untracked",
       tone: "warn",
-      title: `${formatNumber(untracked, 0, 1)} potong ayam tidak tercatat`,
-      detail: "Dalam 7 hari. Pastikan ayam rusak atau dipakai sendiri dicatat.",
+      title: `${formatQuantity(roundFor(c.untracked, c.unit), c.unit)} ${c.name.toLowerCase()} tidak tercatat${others}`,
+      detail: "Dalam 7 hari. Pastikan yang rusak atau dipakai sendiri ikut dicatat.",
       href: "/waste",
       linkLabel: "Catat food waste",
     });
@@ -194,15 +208,16 @@ export function buildAdvice(s: DashboardSnapshot): AdviceItem[] {
     }
   }
 
-  // ── Sisa freezer banyak → pakai stok lama dulu ──
-  const chickenFocus = s.needs.focus.find((n) => n.ingredient.isChicken && n.buyKg !== null);
-  const left = chickenFocus ? s.leftovers.find((l) => l.ingredientId === chickenFocus.ingredient.id) : undefined;
-  if (chickenFocus && left && left.date >= s.lastDataDate && left.pieces >= chickenFocus.need * LEFTOVER_HIGH_RATIO) {
+  // ── Item dipantau yang stoknya masih cukup → tidak perlu dibeli ──
+  const tracked = new Set(s.leftovers.map((l) => l.ingredientId));
+  const covered = s.needs.focus.filter((n) => tracked.has(n.item.id) && n.buyQty === 0);
+  if (focus && covered.length > 0) {
+    const names = covered.map((n) => n.item.name);
     items.push({
-      id: "leftover",
-      tone: "info",
-      title: `Sisa freezer ${formatNumber(left.pieces)} potong`,
-      detail: "Pakai stok lama lebih dulu sebelum ayam yang baru dibeli.",
+      id: "covered",
+      tone: "good",
+      title: `Tidak perlu beli: ${names.slice(0, 2).join(", ")}${names.length > 2 ? ` +${names.length - 2}` : ""}`,
+      detail: `Stok yang ada masih cukup untuk ${inlineDay(dayLabel)}.`,
     });
   }
 

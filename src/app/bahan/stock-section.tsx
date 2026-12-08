@@ -10,16 +10,17 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Toast } from "@/components/ui/toast";
 import { addDays, formatDayLong, relativeDayLabel } from "@/lib/date";
-import type { StockInputItem, StockValues } from "@/lib/stock";
+import type { StockEntry, StockEntryInput } from "@/lib/inventory";
 import {
+  draftToEntry,
   EMPTY_DRAFT,
-  parseInt0,
-  parseKg,
+  entryToDraft,
   sanitizeStockField,
   StockCard,
-  type StockCardIngredient,
+  type StockCardItem,
   type StockDraft,
   stockDraftError,
+  type StockEstimate,
 } from "./stock-card";
 
 const MAX_DAYS_BACK = 30;
@@ -34,41 +35,36 @@ function formatSavedAt(iso: string): string {
   }).format(new Date(iso));
 }
 
-const toText = (v: number | null) => (v === null ? "" : String(v).replace(".", ","));
-
-function initialDraft(v: StockValues | undefined): StockDraft {
-  if (!v) return EMPTY_DRAFT;
-  return { kg: toText(v.boughtKg), pieces: toText(v.boughtPieces), leftover: toText(v.leftover) };
-}
-
 /**
- * Catat stok ayam (D-29) di halaman Bahan: belanja (kg + potong opsional) kapan saja, sisa freezer saat tutup.
+ * Catat stok semua item dipantau (D-29, D-36) di halaman Bahan: belanja kapan saja, sisa stok saat menghitung stok.
  * Dataset aktif (D-37). Porsi terjual dibaca dari rekap yang sudah tersimpan untuk menghitung selisih.
  */
 export function StockSection({
-  ingredients,
+  items,
   date,
   today,
-  stockByIngredient,
+  entries,
   previousLeftover,
   qtyByMenu,
   closed,
   stockSavedAt,
-  wasteByIngredient,
+  wasteByItem,
+  estimates,
 }: {
-  ingredients: StockCardIngredient[];
+  items: StockCardItem[];
   date: string;
   today: string;
-  stockByIngredient: Record<string, StockValues>;
+  entries: Record<string, StockEntry>;
   previousLeftover: Record<string, number | null>;
   qtyByMenu: Record<string, number>;
   closed: boolean;
   stockSavedAt: string | null;
-  wasteByIngredient: Record<string, number>;
+  wasteByItem: Record<string, number>;
+  estimates?: Record<string, StockEstimate>;
 }) {
   const router = useRouter();
   const [drafts, setDrafts] = useState<Record<string, StockDraft>>(() =>
-    Object.fromEntries(ingredients.map((i) => [i.id, initialDraft(stockByIngredient[i.id])])),
+    Object.fromEntries(items.map((i) => [i.id, entryToDraft(i, entries[i.id])])),
   );
   const [savedAt, setSavedAt] = useState(stockSavedAt);
   const [dirty, setDirty] = useState(false);
@@ -77,8 +73,8 @@ export function StockSection({
   const [pending, startTransition] = useTransition();
   const { pendingHref, clearPending } = useLeaveGuard(dirty);
 
-  const invalid = ingredients.some((i) => stockDraftError(drafts[i.id] ?? EMPTY_DRAFT) !== null);
-  const hasValues = ingredients.some((i) => Object.values(drafts[i.id] ?? EMPTY_DRAFT).some((v) => v !== ""));
+  const invalid = items.some((i) => stockDraftError(i, drafts[i.id] ?? EMPTY_DRAFT) !== null);
+  const hasValues = items.some((i) => Object.values(drafts[i.id] ?? EMPTY_DRAFT).some((v) => v !== ""));
   const salesTotal = Object.values(qtyByMenu).reduce((a, b) => a + b, 0);
   const prev = addDays(date, -1);
   const next = addDays(date, 1);
@@ -86,17 +82,15 @@ export function StockSection({
   const canNext = next <= today;
 
   const update = (id: string, field: keyof StockDraft, raw: string) => {
-    const value = sanitizeStockField(field, raw);
+    const item = items.find((i) => i.id === id);
+    const value = item ? sanitizeStockField(item, field, raw) : null;
     if (value === null) return; // ketikan tidak sesuai format (mis. 3 desimal) diabaikan
     setDrafts((d) => ({ ...d, [id]: { ...(d[id] ?? EMPTY_DRAFT), [field]: value } }));
     setDirty(true);
   };
 
-  const payload = (): StockInputItem[] =>
-    ingredients.map((i) => {
-      const d = drafts[i.id] ?? EMPTY_DRAFT;
-      return { ingredientId: i.id, boughtKg: parseKg(d.kg), boughtPieces: parseInt0(d.pieces), leftover: parseInt0(d.leftover) };
-    });
+  const payload = (): StockEntryInput[] =>
+    items.map((i) => ({ itemId: i.id, ...draftToEntry(i, drafts[i.id] ?? EMPTY_DRAFT) }));
 
   /** Simpan; hasil kosong = proxy/sesi memotong permintaan (PIN habis). */
   const persist = async (): Promise<boolean> => {
@@ -132,7 +126,7 @@ export function StockSection({
     <section aria-labelledby="stok-title" className="space-y-3">
       <div className="flex items-center justify-between gap-2 px-1">
         <h2 id="stok-title" className="text-[17px] font-semibold tracking-tight">
-          Catat stok ayam
+          Catat stok
         </h2>
       </div>
 
@@ -164,7 +158,7 @@ export function StockSection({
       </div>
 
       {closed ? (
-        <p className="px-1 text-[13px] text-ink-soft">Tanggal ini ditandai warung tutup; stok freezer tetap bisa dicatat.</p>
+        <p className="px-1 text-[13px] text-ink-soft">Tanggal ini ditandai warung tutup; stok tetap bisa dicatat.</p>
       ) : salesTotal === 0 ? (
         <p className="px-1 text-[13px] text-ink-soft">
           Porsi terjual tanggal ini belum direkap, jadi selisih stok belum bisa dihitung.{" "}
@@ -175,7 +169,7 @@ export function StockSection({
       ) : null}
 
       <StockCard
-        ingredients={ingredients}
+        items={items}
         drafts={drafts}
         previousLeftover={previousLeftover}
         qtyByMenu={qtyByMenu}
@@ -185,7 +179,8 @@ export function StockSection({
         invalid={invalid}
         pending={pending}
         savedLabel={savedAt ? `Stok tersimpan ${formatSavedAt(savedAt)}.` : null}
-        wasteByIngredient={wasteByIngredient}
+        wasteByItem={wasteByItem}
+        estimates={estimates}
         onChange={update}
         onSave={save}
       />

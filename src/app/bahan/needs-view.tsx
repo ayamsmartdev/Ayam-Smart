@@ -1,55 +1,57 @@
 "use client";
 
 import { useState } from "react";
-import { DrumstickIcon } from "@/components/icons";
+import { ItemAvatar } from "@/components/dashboard/item-avatar";
 import { GroupedList, ListRow } from "@/components/ui/grouped-list";
 import { Segmented } from "@/components/ui/segmented";
-import { formatNumber, formatQuantity } from "@/lib/format";
-import type { IngredientNeed } from "@/lib/recommend";
+import { formatQuantity } from "@/lib/format";
+import type { ItemNeed } from "@/lib/inventory";
+import { isWholeUnit } from "@/lib/units";
+
+/** kg ↔ gram dan liter ↔ ml cukup ditulis satu kali (0,5 kg tidak perlu "≈ 500 g"). */
+const sameMeasure = (buyUnit: string, unit: string) =>
+  (buyUnit === "kg" && unit === "gram") || (buyUnit === "liter" && unit === "ml");
 
 type Range = "fokus" | "minggu";
-type Leftover = { ingredientId: string; pieces: number; dateLabel: string };
+type Stock = { ingredientId: string; qty: number; dateLabel: string; estimated: boolean };
 
-function NeedRows({ needs, bufferPct, leftovers }: { needs: IngredientNeed[]; bufferPct: number; leftovers: Leftover[] }) {
+function NeedRows({ needs, stock }: { needs: ItemNeed[]; stock: Stock[] }) {
   return (
     <>
       {needs.map((n) => {
-        const left = leftovers.find((l) => l.ingredientId === n.ingredient.id);
+        const st = stock.find((l) => l.ingredientId === n.item.id);
+        const unit = n.item.unit;
+        const packed = n.buyUnit !== unit && !sameMeasure(n.buyUnit, unit);
+        const inUnits = n.buyQty * n.conversion;
         return (
           <ListRow
-            key={n.ingredient.id}
-            leading={
-              <span
-                className={
-                  n.ingredient.isChicken
-                    ? "grid size-10 place-items-center rounded-row bg-kriuk-50"
-                    : "grid size-10 place-items-center rounded-row bg-brand-50 text-[15px] font-bold text-brand-700"
-                }
-                aria-hidden="true"
-              >
-                {n.ingredient.isChicken ? (
-                  <DrumstickIcon className="size-5 text-kriuk-700" />
-                ) : (
-                  n.ingredient.name.charAt(0)
-                )}
-              </span>
-            }
-            title={n.ingredient.name}
+            key={n.item.id}
+            leading={<ItemAvatar name={n.item.name} kind={n.item.kind} />}
+            title={n.item.name}
             subtitle={
-              `Kebutuhan ${formatQuantity(Math.round(n.need), n.ingredient.unit)} + cadangan ${bufferPct}%` +
-              (n.stockUsed > 0 && left ? ` − sisa freezer ${formatNumber(n.stockUsed)} (${left.dateLabel})` : "")
-            }
-            trailing={
               <>
-                <p className="text-[18px] font-bold tabular-nums">
-                  {formatQuantity(n.recommended, n.ingredient.unit)}
-                </p>
-                {n.buyKg !== null ? (
-                  <p className="text-[13px] font-semibold text-kriuk-700">
-                    Beli {formatNumber(n.buyKg, 0, 1)} kg · ±{formatNumber(n.ingredient.piecesPerKg ?? 0, 0, 1)} potong/kg
-                  </p>
+                {n.basis === "pemakaian" ? "Rata-rata pakai" : "Butuh"} {formatQuantity(n.recommended, unit)}
+                {st ? (
+                  <>
+                    {" · "}stok {st.estimated ? "±" : ""}
+                    {formatQuantity(st.qty, unit)}
+                  </>
                 ) : null}
               </>
+            }
+            trailing={
+              n.buyQty > 0 ? (
+                <>
+                  <p className="text-[18px] font-bold tabular-nums">{formatQuantity(n.buyQty, n.buyUnit)}</p>
+                  {packed ? (
+                    <p className="text-[12px] text-ink-soft tabular-nums">
+                      ≈ {formatQuantity(isWholeUnit(unit) ? Math.round(inUnits) : Math.round(inUnits * 100) / 100, unit)}
+                    </p>
+                  ) : null}
+                </>
+              ) : (
+                <p className="text-[14px] font-semibold text-daun-600">Stok cukup</p>
+              )
             }
           />
         );
@@ -58,6 +60,7 @@ function NeedRows({ needs, bufferPct, leftovers }: { needs: IngredientNeed[]; bu
   );
 }
 
+/** Rekomendasi beli semua item (D-36): dalam satuan beli, dikelompokkan bahan baku & perlengkapan. */
 export function NeedsView({
   focus,
   week,
@@ -65,19 +68,23 @@ export function NeedsView({
   focusLabel,
   focusShort,
   weekLabel,
-  leftovers,
+  stock,
 }: {
-  focus: IngredientNeed[];
-  week: IngredientNeed[];
+  focus: ItemNeed[];
+  week: ItemNeed[];
   bufferPct: number;
   focusLabel: string;
   /** Label singkat tombol, mis. "Besok" atau nama hari. */
   focusShort: string;
   weekLabel: string;
-  leftovers: Leftover[];
+  stock: Stock[];
 }) {
   const [range, setRange] = useState<Range>("fokus");
   const needs = range === "fokus" ? focus : week;
+  const groups = [
+    { title: "Bahan baku", rows: needs.filter((n) => n.item.kind === "bahan") },
+    { title: "Perlengkapan", rows: needs.filter((n) => n.item.kind === "perlengkapan") },
+  ].filter((g) => g.rows.length > 0);
 
   return (
     <div className="space-y-4">
@@ -90,12 +97,20 @@ export function NeedsView({
           { value: "minggu", label: "7 hari ke depan" },
         ]}
       />
-      <GroupedList
-        title={range === "fokus" ? focusLabel : `Total ${weekLabel}`}
-        footer={`Dihitung dari prediksi porsi per kategori × resep, ditambah cadangan ${bufferPct}%. Bahan yang dibeli per kg dikurangi sisa freezer terakhir, lalu dibagi potong per kg (rata-rata belanja 14 hari, atau angka di pengaturan bahan) dan dibulatkan ke atas per 0,5 kg.`}
-      >
-        <NeedRows needs={needs} bufferPct={bufferPct} leftovers={leftovers} />
-      </GroupedList>
+      <p className="px-1 text-[15px] font-semibold">{range === "fokus" ? focusLabel : `Total ${weekLabel}`}</p>
+      {groups.map((g, i) => (
+        <GroupedList
+          key={g.title}
+          title={g.title}
+          footer={
+            i === groups.length - 1
+              ? `Prediksi porsi × resep + cadangan ${bufferPct}%, dikurangi stok tersedia, dibulatkan ke satuan beli.`
+              : undefined
+          }
+        >
+          <NeedRows needs={g.rows} stock={stock} />
+        </GroupedList>
+      ))}
     </div>
   );
 }

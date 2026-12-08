@@ -2,6 +2,7 @@ import { DatabaseDown } from "@/components/dataset/database-down";
 import { ForecastNotice } from "@/components/dataset/forecast-notice";
 import { RecalculateButton } from "@/components/dataset/recalculate-button";
 import { PageHeader } from "@/components/ui/page-header";
+import { ReadinessCard } from "@/components/dashboard/readiness-card";
 import { Panel } from "@/components/ui/panel";
 import { factorLabel, modelLabel, notableFactors } from "@/lib/dashboard";
 import { loadDashboardPage } from "@/lib/data/dashboard";
@@ -73,21 +74,17 @@ export default async function PrediksiPage() {
                   <p className="text-[16px] font-semibold">Prediksi belum dihitung</p>
                   <p className="text-[14px] text-ink-soft">
                     {s.lastDataDate === null
-                      ? "Belum ada data penjualan."
+                      ? "Belum ada data penjualan. Isi perkiraan porsi per hari di Menu & resep, lalu hitung prediksi."
                       : "Tekan Hitung prediksi untuk menjalankan model dari data yang ada."}
                   </p>
                   <ForecastNotice s={s} />
                 </>
               )}
             </div>
-            {s.lastDataDate !== null ? (
-              <RecalculateButton
-                returnTo="/prediksi"
-                label={s.forecast ? "Hitung ulang" : "Hitung prediksi"}
-              />
-            ) : null}
+            <RecalculateButton returnTo="/prediksi" label={s.forecast ? "Hitung ulang" : "Hitung prediksi"} />
           </div>
         </Panel>
+        <ReadinessCard days={s.readiness.days} withEstimate={s.readiness.withEstimate} compact={s.readiness.days >= 28} />
         {s.forecast ? <ForecastView options={options} today={today} /> : null}
       </div>
     </>

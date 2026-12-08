@@ -6,6 +6,10 @@ Model utama = Ridge regression (machine learning):
                    dari RIDGE_ALPHAS. Rata-rata 7 hari hanya dihitung sebagai PEMBANDING.
   < 28 hari      → rata-rata 7 hari (data belum cukup untuk melatih Ridge) + peringatan.
 Rentang: kuantil 10% & 90% residual backtest model terpakai (butuh ≥ 10 residual).
+
+Pengguna baru (D-44): bila pemilik mengisi perkiraan porsi/hari (`initial`) dan data < 7 hari:
+  0 hari    → "awal": prediksi = perkiraan pemilik
+  1–6 hari  → "campuran": (perkiraan × (7 − n) + rata-rata data × n) ÷ 7 — makin banyak data, makin dominan.
 """
 
 from __future__ import annotations
@@ -42,10 +46,48 @@ def choose_alpha(scores: dict[float, float | None]) -> float:
     )
 
 
-def forecast_series(series: Series, start_date: date, horizon: int) -> dict:
+def _owner_estimate(series: Series, targets: list[date], initial: float) -> dict:
+    """Prediksi pengguna baru dari perkiraan pemilik (dicampur data nyata bila sudah ada)."""
+    n = len(series.values)
+    if n == 0:
+        value, model = initial, "awal"
+        warning = "Belum ada data penjualan; prediksi memakai perkiraan pemilik."
+    else:
+        mean = sum(series.values.values()) / n
+        value = (initial * (FEW_DAYS - n) + mean * n) / FEW_DAYS
+        model = "campuran"
+        warning = (
+            f"Data baru {n} hari; prediksi mencampur perkiraan pemilik dengan data nyata "
+            f"(data penuh dipakai mulai {FEW_DAYS} hari)."
+        )
+    return {
+        "model": model,
+        "error_pct": None,
+        "baseline_error_pct": None,
+        "alpha": None,
+        "data_days": n,
+        "forecast": [
+            {
+                "date": d.isoformat(),
+                "predicted": round(max(0.0, value), 1),
+                "lower": None,
+                "upper": None,
+            }
+            for d in targets
+        ],
+        "factors": [],
+        "warnings": [warning, "Akurasi belum bisa diuji (< 14 hari data)."],
+    }
+
+
+def forecast_series(
+    series: Series, start_date: date, horizon: int, initial: float | None = None
+) -> dict:
     """Hasil satu seri sesuai kontrak §6.1 (tanpa `menu_id`)."""
     targets = [start_date + timedelta(days=i) for i in range(horizon)]
     n = len(series.values)
+    if initial is not None and n < FEW_DAYS:
+        return _owner_estimate(series, targets, initial)
     if n == 0:
         return {
             "model": None,
@@ -109,9 +151,9 @@ def forecast_series(series: Series, start_date: date, horizon: int) -> dict:
     return {
         "model": model,
         "error_pct": None if error is None else round(error, 1),
-        "baseline_error_pct": None
-        if baseline_error is None
-        else round(baseline_error, 1),
+        "baseline_error_pct": (
+            None if baseline_error is None else round(baseline_error, 1)
+        ),
         "alpha": alpha,
         "data_days": n,
         "forecast": [

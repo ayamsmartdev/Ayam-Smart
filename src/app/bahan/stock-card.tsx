@@ -164,7 +164,7 @@ function BuyRow({ item, draft, book, onChange, low }: RowProps & { low?: boolean
       <div className="flex items-center gap-3">
         <ItemAvatar name={item.name} kind={item.kind} className="size-9 text-[14px]" />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[16px] font-semibold">{item.name}</p>
+          <p className="line-clamp-2 text-[16px] font-semibold leading-snug break-words">{item.name}</p>
           <p className="text-[12px] text-ink-soft tabular-nums">
             {low ? (
               <Badge tone="sambal" className="mr-1.5 px-2 py-0 text-[11px]">
@@ -176,8 +176,8 @@ function BuyRow({ item, draft, book, onChange, low }: RowProps & { low?: boolean
               {q(book.opening)}
             </span>
             {bought > 0 ? (
-              <span className="whitespace-nowrap font-semibold text-daun-600">
-                {" "}
+              // Baris sendiri: di layar sempit tidak menabrak kotak isian di kanan.
+              <span className="block whitespace-nowrap font-semibold text-daun-600">
                 → {book.openingEstimated ? "±" : ""}
                 {q(book.opening + bought)}
               </span>

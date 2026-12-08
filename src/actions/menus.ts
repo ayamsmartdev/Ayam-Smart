@@ -2,6 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { cleanMenuInput, getAllMenus } from "@/lib/data/menus";
+import { DATASET } from "@/lib/dataset";
+import { runForecast } from "@/lib/forecast-client";
 import { isPinVerified } from "@/lib/pin";
 import { getSupabase } from "@/lib/supabase-server";
 
@@ -25,6 +27,16 @@ function done(message: string): MenuActionResult {
   return { ok: true, message };
 }
 
+/**
+ * Perkiraan porsi/hari berubah → hitung ulang prediksi supaya pengguna baru langsung melihat rekomendasi (D-44).
+ * Gagal di sini tidak membatalkan simpan kategori (bisa "Hitung ulang" di Prediksi).
+ */
+async function refreshAfterInitialChange(message: string): Promise<MenuActionResult> {
+  const outcome = await runForecast(DATASET).catch(() => null);
+  for (const path of ["/", "/prediksi", "/bahan"]) revalidatePath(path);
+  return done(outcome?.ok ? `${message} Prediksi diperbarui.` : message);
+}
+
 export async function createMenu(input: unknown): Promise<MenuActionResult> {
   if (!(await isPinVerified())) return NEED_PIN;
   const parsed = cleanMenuInput(input);
@@ -38,7 +50,8 @@ export async function createMenu(input: unknown): Promise<MenuActionResult> {
       .insert({ ...parsed.value, sort_order: nextOrder });
     if (pgCode(error) === "23505") return { ok: false, error: `Kategori "${parsed.value.name}" sudah ada.` };
     if (error) return DB_DOWN;
-    return done(`Kategori "${parsed.value.name}" ditambahkan.`);
+    const message = `Kategori "${parsed.value.name}" ditambahkan.`;
+    return parsed.value.initial_daily !== null ? refreshAfterInitialChange(message) : done(message);
   } catch {
     return DB_DOWN;
   }
@@ -50,6 +63,8 @@ export async function updateMenu(id: unknown, input: unknown): Promise<MenuActio
   const parsed = cleanMenuInput(input);
   if (!parsed.ok) return parsed;
 
+  const before = await getSupabase().from("menus").select("initial_daily").eq("id", id).maybeSingle();
+  if (before.error) return DB_DOWN;
   const { data, error } = await getSupabase()
     .from("menus")
     .update(parsed.value)
@@ -58,7 +73,8 @@ export async function updateMenu(id: unknown, input: unknown): Promise<MenuActio
   if (pgCode(error) === "23505") return { ok: false, error: `Kategori "${parsed.value.name}" sudah ada.` };
   if (error) return DB_DOWN;
   if (!data || data.length === 0) return { ok: false, error: "Kategori tidak ditemukan. Muat ulang halaman." };
-  return done("Perubahan kategori disimpan.");
+  const changed = (before.data?.initial_daily ?? null) !== parsed.value.initial_daily;
+  return changed ? refreshAfterInitialChange("Perubahan kategori disimpan.") : done("Perubahan kategori disimpan.");
 }
 
 export async function setMenuActive(id: unknown, active: unknown): Promise<MenuActionResult> {

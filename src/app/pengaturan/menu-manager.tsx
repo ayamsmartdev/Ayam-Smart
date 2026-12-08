@@ -22,7 +22,14 @@ import { formatNumber, formatQuantity } from "@/lib/format";
 import { RecipeEditor, type RecipeIngredient } from "./recipe-editor";
 
 /** Kategori menu (tabel `menus`, D-26). */
-type Menu = { id: string; name: string; description: string | null; price: number | null; isActive: boolean };
+type Menu = {
+  id: string;
+  name: string;
+  description: string | null;
+  price: number | null;
+  initialDaily: number | null;
+  isActive: boolean;
+};
 
 type DialogState =
   | { mode: "closed" }
@@ -41,18 +48,19 @@ function MenuForm({
 }: {
   initial?: Menu;
   pending: boolean;
-  onSubmit: (value: { name: string; description: string; price: string }) => void;
+  onSubmit: (value: { name: string; description: string; price: string; initialDaily: string }) => void;
 }) {
   const [name, setName] = useState(initial?.name ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [price, setPrice] = useState(initial?.price != null ? String(initial.price) : "");
+  const [initialDaily, setInitialDaily] = useState(initial?.initialDaily != null ? String(initial.initialDaily) : "");
 
   return (
     <form
       className="space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
-        onSubmit({ name, description, price });
+        onSubmit({ name, description, price, initialDaily });
       }}
     >
       <label className="block">
@@ -93,6 +101,24 @@ function MenuForm({
             placeholder="15000"
           />
         </div>
+      </label>
+      <label className="block">
+        <span className="mb-1.5 block text-[14px] font-medium text-ink-soft">Perkiraan porsi per hari (opsional)</span>
+        <div className="relative">
+          <input
+            className={cn(inputClass, "pr-16 tabular-nums")}
+            value={initialDaily}
+            onChange={(e) => setInitialDaily(e.target.value.replace(/\D/g, "").slice(0, 4))}
+            inputMode="numeric"
+            placeholder="30"
+          />
+          <span className="pointer-events-none absolute inset-y-0 right-3 grid place-items-center text-[15px] text-ink-soft">
+            porsi
+          </span>
+        </div>
+        <span className="mt-1 block text-[13px] text-ink-soft">
+          Untuk warung yang baru mulai: dipakai prediksi sebelum ada 7 hari rekap, lalu digantikan data nyata.
+        </span>
       </label>
       <Button type="submit" className="w-full" disabled={pending || name.trim().length === 0}>
         {pending ? "Menyimpan…" : "Simpan kategori"}
@@ -197,6 +223,7 @@ export function MenuManager({
                 ) : null}
                 <span className="mt-0.5 flex items-center gap-2 text-[13px] text-ink-soft">
                   {m.price != null ? `Rp ${formatNumber(m.price)}` : null}
+                  {m.initialDaily != null ? <span>perkiraan {formatNumber(m.initialDaily)} porsi/hari</span> : null}
                   {!m.isActive ? <Badge>Nonaktif</Badge> : null}
                 </span>
                 <RecipeSummary items={recipes[m.id] ?? []} ingredients={ingredients} />

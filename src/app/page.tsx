@@ -1,6 +1,7 @@
 import { SalesChartLazy } from "@/components/charts/sales-chart-lazy";
 import { AdvicePanel } from "@/components/dashboard/advice-panel";
 import { ItemAvatar } from "@/components/dashboard/item-avatar";
+import { ReadinessCard } from "@/components/dashboard/readiness-card";
 import { DatabaseDown } from "@/components/dataset/database-down";
 import { ForecastNotice } from "@/components/dataset/forecast-notice";
 import { RecalculateButton } from "@/components/dataset/recalculate-button";
@@ -10,7 +11,7 @@ import { GroupedList, ListRow } from "@/components/ui/grouped-list";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelTitle } from "@/components/ui/panel";
 import { buildAdvice } from "@/lib/advice";
-import { isNotableDiff, rankNeeds } from "@/lib/dashboard";
+import { isNotableDiff, rankNeeds, READY_STEPS } from "@/lib/dashboard";
 import { loadDashboardPage } from "@/lib/data/dashboard";
 import { formatDayLong, formatDayMonth, relativeDayLabel, todayWIB } from "@/lib/date";
 import { formatNumber, formatPercent, formatQuantity } from "@/lib/format";
@@ -53,7 +54,9 @@ export default async function BerandaPage() {
   const change = s.stats.soldPrev7 > 0 ? ((s.stats.sold7 - s.stats.soldPrev7) / s.stats.soldPrev7) * 100 : null;
   const ranked = [...s.categories].sort((a, b) => b.last7 - a.last7);
   const top = Math.max(ranked[0]?.last7 ?? 0, 1);
-  const noData = s.lastDataDate === null;
+  // Pengguna baru tanpa rekap: halaman penuh tetap tampil bila sudah ada prediksi dari perkiraan pemilik (D-44).
+  const noData = s.lastDataDate === null && !hasNeeds;
+  const showReadiness = s.readiness.days < READY_STEPS.ml;
   // Saran dihitung dari angka yang sudah dimuat di atas (tanpa query tambahan).
   const advice = buildAdvice(s);
 
@@ -62,15 +65,27 @@ export default async function BerandaPage() {
       <PageHeader title="Beranda" subtitle={formatDayLong(today)} />
 
       {noData ? (
-        <Panel>
-          <p className="text-[16px] font-semibold">Belum ada rekap penjualan</p>
-          <p className="mt-1 max-w-prose text-[15px] text-ink-soft">
-            Prediksi dan rekomendasi muncul setelah rekap harian mulai diisi.
-          </p>
-          <LinkButton href="/rekap" className="mt-4">
-            Isi rekap hari ini
-          </LinkButton>
-        </Panel>
+        <div className="grid gap-5 lg:grid-cols-[1.4fr_1fr]">
+          <Panel variant="hero">
+            <p className="text-[17px] font-semibold">Selamat datang! Mulai dari dua langkah ini</p>
+            <ol className="mt-3 max-w-prose list-decimal space-y-1.5 pl-5 text-[15px] text-ink-soft">
+              <li>Isi kategori menu, resep, dan perkiraan porsi per hari di Menu &amp; resep.</li>
+              <li>Isi rekap porsi terjual setiap hari. Prediksi makin tepat seiring data bertambah.</li>
+            </ol>
+            <div className="mt-4 flex flex-wrap gap-2.5">
+              <LinkButton href="/pengaturan">Buka Menu &amp; resep</LinkButton>
+              <LinkButton href="/rekap" variant="secondary">
+                Isi rekap hari ini
+              </LinkButton>
+            </div>
+            {s.forecast === null && s.categories.length > 0 ? (
+              <div className="mt-4">
+                <RecalculateButton returnTo="/" label="Hitung prediksi" />
+              </div>
+            ) : null}
+          </Panel>
+          <ReadinessCard days={0} withEstimate={false} />
+        </div>
       ) : (
         <div className="grid gap-5 lg:grid-cols-[1.4fr_1fr]">
           <div className="space-y-5">
@@ -143,6 +158,8 @@ export default async function BerandaPage() {
               ) : null}
             </Panel>
 
+            {showReadiness ? <ReadinessCard days={s.readiness.days} withEstimate={s.readiness.withEstimate} /> : null}
+
             <AdvicePanel items={advice} />
 
             <Panel aria-labelledby="chart-title">
@@ -153,6 +170,7 @@ export default async function BerandaPage() {
             </Panel>
           </div>
 
+          {s.lastDataDate !== null ? (
           <div className="space-y-5">
             <section aria-labelledby="stats-title">
               <h2 id="stats-title" className="mb-2 px-1 text-[15px] font-semibold text-ink-soft">
@@ -242,6 +260,7 @@ export default async function BerandaPage() {
               ))}
             </GroupedList>
           </div>
+          ) : null}
         </div>
       )}
     </>

@@ -423,3 +423,53 @@ def test_integrasi_data_simulasi_120_hari():
         assert r["error_pct"] is not None
         for p in r["forecast"]:
             assert p["lower"] <= p["predicted"] <= p["upper"]
+
+
+# ── Pengguna baru: perkiraan pemilik (D-44) ──
+
+
+def test_owner_estimate_without_data():
+    out = forecast_series(Series(values={}), D0, 3, initial=30)
+    assert out["model"] == "awal"
+    assert out["data_days"] == 0
+    assert [p["predicted"] for p in out["forecast"]] == [30.0, 30.0, 30.0]
+    assert all(p["lower"] is None and p["upper"] is None for p in out["forecast"])
+
+
+def test_owner_estimate_blends_with_few_days():
+    # 2 hari data rata-rata 16, perkiraan 30 → (30×5 + 16×2) ÷ 7 = 26
+    out = forecast_series(make_series([14, 18]), D0 + timedelta(days=2), 2, initial=30)
+    assert out["model"] == "campuran"
+    assert out["data_days"] == 2
+    assert out["forecast"][0]["predicted"] == 26.0
+
+
+def test_owner_estimate_ignored_after_seven_days():
+    out = forecast_series(
+        make_series([10] * 10), D0 + timedelta(days=10), 3, initial=99
+    )
+    assert out["model"] == "ma7"
+    assert out["forecast"][0]["predicted"] == 10.0
+
+
+def test_contract_initial_daily_optional_and_validated():
+    from forecasting.contract import ContractError, handle
+
+    base = {
+        "horizon": 2,
+        "start_date": "2026-12-10",
+        "context": [],
+        "series": [
+            {"menu_id": "a", "history": [], "initial_daily": 12},
+            {"menu_id": "b", "history": [{"date": "2026-12-09", "qty": 4}]},
+        ],
+    }
+    out = handle(base)["results"]
+    assert out[0]["model"] == "awal" and out[0]["forecast"][0]["predicted"] == 12.0
+    assert out[1]["model"] == "ma7" and out[1]["forecast"][0]["predicted"] == 4.0
+    bad = {**base, "series": [{"menu_id": "a", "history": [], "initial_daily": -1}]}
+    try:
+        handle(bad)
+        raise AssertionError("harus ditolak")
+    except ContractError as e:
+        assert "initial_daily" in str(e)

@@ -44,7 +44,14 @@ export default async function PengaturanPage() {
       <PageHeader title="Menu & resep" subtitle="Kategori menu yang direkap setiap hari dan bahan bakunya" />
       <div className="space-y-8">
         <MenuManager
-          menus={menus.map(({ id, name, description, price, isActive }) => ({ id, name, description, price, isActive }))}
+          menus={menus.map(({ id, name, description, price, initialDaily, isActive }) => ({
+            id,
+            name,
+            description,
+            price,
+            initialDaily,
+            isActive,
+          }))}
           ingredients={ingredients.map(({ id, name, unit, isActive }) => ({ id, name, unit, isActive }))}
           recipes={recipes}
         />

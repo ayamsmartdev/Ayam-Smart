@@ -150,11 +150,15 @@ export type DashboardSnapshot = {
     waste: { records: number; items: WasteByItem[] };
   };
   bufferPct: number;
+  /** Kesiapan data (D-44): jumlah hari rekap (hari buka) dan apakah prediksi masih memakai perkiraan pemilik. */
+  readiness: { days: number; withEstimate: boolean };
 };
 
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 const round2 = (v: number) => Math.round(v * 100) / 100;
 const CHART_DAYS = 30;
+/** Tahapan kesiapan data (sama dengan forecasting/run.py): data penuh, akurasi diuji, machine learning. */
+export const READY_STEPS = { own: 7, tested: 14, ml: 28 } as const;
 /** Rentang buku stok (D-42): stok opname terakhir dicari sampai 60 hari ke belakang; sebelum itu dianggap 0. */
 export const LEDGER_DAYS = 60;
 
@@ -383,6 +387,10 @@ export function buildDashboard(input: DashboardInput): DashboardSnapshot {
       waste: { records: waste7.length, items: wasteItems },
     },
     bufferPct,
+    readiness: {
+      days: totalByDate.size,
+      withEstimate: categories.some((c) => c.model === "awal" || c.model === "campuran"),
+    },
   };
 }
 
@@ -390,6 +398,8 @@ export function buildDashboard(input: DashboardInput): DashboardSnapshot {
 export function modelLabel(model: string | null): string {
   if (model === "ridge") return "Ridge regression (machine learning)";
   if (model === "ma7") return "Rata-rata 7 hari (data belum cukup untuk machine learning)";
+  if (model === "campuran") return "Perkiraan pemilik + data awal (data belum 7 hari)";
+  if (model === "awal") return "Perkiraan pemilik (belum ada data penjualan)";
   if (model === "snaive") return "Pola minggu lalu"; // hanya di hasil lama sebelum D-33
   return "Belum ada";
 }

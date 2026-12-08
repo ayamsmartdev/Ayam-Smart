@@ -8,7 +8,7 @@ handler HTTP mengubahnya menjadi status 400.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
@@ -31,6 +31,8 @@ class ForecastRequest:
     horizon: int
     start_date: date
     series: list[tuple[str, Series]]
+    # Perkiraan porsi/hari dari pemilik per menu (opsional, D-44); dipakai bila data < 7 hari.
+    initials: dict[str, float] = field(default_factory=dict)
 
 
 def _parse_date(value: Any, where: str) -> date:
@@ -127,6 +129,14 @@ def _parse_series(
     return menu_id, Series(values=values, censored=frozenset(censored), context=context)
 
 
+def _parse_initial(item: Any, i: int) -> float | None:
+    """`initial_daily` opsional: perkiraan porsi/hari dari pemilik untuk pengguna baru (D-44)."""
+    value = item.get("initial_daily") if isinstance(item, dict) else None
+    if value is None:
+        return None
+    return _parse_qty(value, f"series[{i}].initial_daily")
+
+
 def parse_request(payload: Any) -> ForecastRequest:
     if not isinstance(payload, dict):
         raise ContractError("Body harus berupa objek JSON.")
@@ -145,13 +155,29 @@ def parse_request(payload: Any) -> ForecastRequest:
     ids = [menu_id for menu_id, _ in series]
     if len(set(ids)) != len(ids):
         raise ContractError("menu_id di series tidak boleh kembar.")
-    return ForecastRequest(horizon=horizon, start_date=start, series=series)
+    initials = {
+        menu_id: v
+        for (menu_id, _), v in zip(
+            series,
+            (_parse_initial(item, i) for i, item in enumerate(raw_series)),
+            strict=True,
+        )
+        if v is not None
+    }
+    return ForecastRequest(
+        horizon=horizon, start_date=start, series=series, initials=initials
+    )
 
 
 def run_request(req: ForecastRequest) -> dict:
     return {
         "results": [
-            {"menu_id": menu_id, **forecast_series(s, req.start_date, req.horizon)}
+            {
+                "menu_id": menu_id,
+                **forecast_series(
+                    s, req.start_date, req.horizon, req.initials.get(menu_id)
+                ),
+            }
             for menu_id, s in req.series
         ]
     }

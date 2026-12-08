@@ -17,8 +17,8 @@ export function ForecastNotice({ s }: { s: DashboardSnapshot }) {
     <div className="space-y-1 text-[13px]">
       {s.forecast ? (
         <p className="text-ink-soft">
-          Prediksi dihitung {formatStamp(s.forecast.createdAt)} dari data s.d.{" "}
-          {s.lastDataDate ? formatDayMonth(s.lastDataDate) : "—"}.
+          Prediksi dihitung {formatStamp(s.forecast.createdAt)}{" "}
+          {s.lastDataDate ? `dari data s.d. ${formatDayMonth(s.lastDataDate)}` : "dari perkiraan pemilik"}.
         </p>
       ) : null}
       {s.forecast?.stale ? (

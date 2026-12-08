@@ -56,12 +56,15 @@ function forecastConfig(): { url: string; secret: string } | null {
 async function loadInput(supabase: Supabase, dataset: Dataset) {
   const since = addDays(todayWIB(), -(FORECAST_HISTORY_MAX + 7));
   const [menus, chicken] = await Promise.all([
-    supabase.from("menus").select("id").eq("is_active", true).order("sort_order").order("name"),
+    supabase.from("menus").select("id, initial_daily").eq("is_active", true).order("sort_order").order("name"),
     supabase.from("ingredients").select("id").eq("is_chicken", true),
   ]);
   if (menus.error) throw menus.error;
   if (chicken.error) throw chicken.error;
   const menuIds = (menus.data ?? []).map((m) => m.id as string);
+  const initialByMenu = Object.fromEntries(
+    (menus.data ?? []).filter((m) => m.initial_daily !== null).map((m) => [m.id as string, Number(m.initial_daily)]),
+  );
   const chickenIds = (chicken.data ?? []).map((i) => i.id as string);
 
   const [sales, context, leftovers, recipes] = await Promise.all([
@@ -105,6 +108,8 @@ async function loadInput(supabase: Supabase, dataset: Dataset) {
 
   return {
     menuIds,
+    initialByMenu,
+    today: todayWIB(),
     sales: sales.map((s) => ({ date: s.sale_date, menuId: s.menu_id, qty: Number(s.qty) })),
     context: context.map((c) => ({ date: c.ctx_date, tag: c.tag })),
     leftovers: leftovers.map((l) => ({
@@ -229,7 +234,12 @@ async function runForecastUnsafe(dataset: Dataset): Promise<ForecastOutcome> {
     return { ok: false, error: "Database tidak terjangkau saat menyiapkan data forecast." };
   }
   const body = buildForecastRequest(input);
-  if (!body) return { ok: false, error: "Belum ada rekap penjualan untuk dihitung." };
+  if (!body) {
+    return {
+      ok: false,
+      error: "Belum ada rekap penjualan. Isi rekap, atau isi perkiraan porsi per hari di Menu & resep.",
+    };
+  }
 
   try {
     const json = await callForecast(config.url, config.secret, body);

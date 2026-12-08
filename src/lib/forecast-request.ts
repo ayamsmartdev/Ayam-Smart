@@ -19,7 +19,13 @@ export type RecipeLink = { menuId: string; ingredientId: string };
 export type ForecastRequestBody = {
   horizon: number;
   start_date: string;
-  series: { menu_id: string; history: { date: string; qty: number }[]; censored_dates?: string[] }[];
+  series: {
+    menu_id: string;
+    history: { date: string; qty: number }[];
+    censored_dates?: string[];
+    /** Perkiraan porsi/hari dari pemilik (D-44); dipakai Python selama data < 7 hari. */
+    initial_daily?: number;
+  }[];
   context: { date: string; tag: string }[];
 };
 
@@ -34,6 +40,10 @@ export type BuildInput = {
   /** Resep kategori → bahan ayam (hanya bahan ayam). */
   chickenRecipes: RecipeLink[];
   horizon?: number;
+  /** Perkiraan porsi/hari dari pemilik per kategori (D-44). */
+  initialByMenu?: Record<string, number>;
+  /** Tanggal hari ini (WIB): awal prediksi bila belum ada rekap sama sekali tapi ada perkiraan pemilik. */
+  today?: string;
 };
 
 /**
@@ -47,15 +57,19 @@ export function lastDataDate(sales: SalesRow[], context: ContextRow[]): string |
   return last;
 }
 
-/** Null jika belum ada rekap penjualan sama sekali. */
+/**
+ * Null jika belum ada rekap penjualan sama sekali dan tidak ada perkiraan pemilik.
+ * Tanpa rekap tapi ada perkiraan pemilik (pengguna baru, D-44): prediksi mulai hari ini.
+ */
 export function buildForecastRequest(input: BuildInput): ForecastRequestBody | null {
   const horizon = input.horizon ?? FORECAST_HORIZON;
   const closed = new Set(input.context.filter((c) => c.tag === "tutup").map((c) => c.date));
   const sales = input.sales.filter((s) => !closed.has(s.date) && Number.isFinite(s.qty) && s.qty >= 0);
-  if (sales.length === 0) return null;
-  const last = lastDataDate(sales, input.context);
-  if (last === null) return null;
-  const start = addDays(last, 1);
+  const initial = input.initialByMenu ?? {};
+  const hasInitial = input.menuIds.some((id) => Number.isFinite(initial[id]));
+  const last = sales.length > 0 ? lastDataDate(sales, input.context) : null;
+  if (last === null && !(hasInitial && input.today)) return null;
+  const start = last !== null ? addDays(last, 1) : input.today!;
   const end = addDays(start, horizon - 1);
 
   // Bahan ayam per kategori + tanggal stok habis per bahan.
@@ -91,9 +105,10 @@ export function buildForecastRequest(input: BuildInput): ForecastRequestBody | n
     for (const ing of chickenByMenu.get(menuId) ?? []) {
       for (const d of stockoutByIngredient.get(ing) ?? []) if (dates.has(d)) censored.add(d);
     }
+    const extra = Number.isFinite(initial[menuId]) ? { initial_daily: initial[menuId] } : {};
     return censored.size > 0
-      ? { menu_id: menuId, history, censored_dates: [...censored].sort() }
-      : { menu_id: menuId, history };
+      ? { menu_id: menuId, history, censored_dates: [...censored].sort(), ...extra }
+      : { menu_id: menuId, history, ...extra };
   });
 
   const context = input.context

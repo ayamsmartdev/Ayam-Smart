@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ItemAvatar } from "@/components/dashboard/item-avatar";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import type { StockBookItem, StockItemView } from "@/lib/data/stock";
@@ -13,6 +14,9 @@ import { isWholeUnit } from "@/lib/units";
 export type StockCardItem = Omit<StockItemView, "isChicken">;
 
 export type StockMode = "belanja" | "opname";
+
+/** Rekomendasi hari ini untuk satu item (D-43). */
+export type Suggestion = { buyQty: number; low: boolean; order: number };
 
 /**
  * Isian disimpan sebagai teks agar bisa kosong ("belum dicatat").
@@ -146,7 +150,7 @@ function quantityFormatter(unit: string) {
 }
 
 /** Mode belanja: satu isian per item; stok berkurang sendiri dari rekap × resep (D-42). */
-function BuyRow({ item, draft, book, onChange }: RowProps) {
+function BuyRow({ item, draft, book, onChange, low }: RowProps & { low?: boolean }) {
   const [showUnits, setShowUnits] = useState(draft.units !== "");
   const err = stockDraftError(item, draft);
   const q = quantityFormatter(item.unit);
@@ -162,10 +166,17 @@ function BuyRow({ item, draft, book, onChange }: RowProps) {
         <div className="min-w-0 flex-1">
           <p className="truncate text-[16px] font-semibold">{item.name}</p>
           <p className="text-[12px] text-ink-soft tabular-nums">
-            Stok {book.openingEstimated ? "±" : ""}
-            {q(book.opening)}
+            {low ? (
+              <Badge tone="sambal" className="mr-1.5 px-2 py-0 text-[11px]">
+                Menipis
+              </Badge>
+            ) : null}
+            <span className="whitespace-nowrap">
+              Stok {book.openingEstimated ? "±" : ""}
+              {q(book.opening)}
+            </span>
             {bought > 0 ? (
-              <span className="font-semibold text-daun-600">
+              <span className="whitespace-nowrap font-semibold text-daun-600">
                 {" "}
                 → {book.openingEstimated ? "±" : ""}
                 {q(book.opening + bought)}
@@ -314,6 +325,7 @@ export function StockCard({
   drafts,
   book,
   mode,
+  suggestions = null,
   salesFilled,
   closed,
   dirty,
@@ -327,6 +339,7 @@ export function StockCard({
   drafts: Record<string, StockDraft>;
   book: Record<string, StockBookItem>;
   mode: StockMode;
+  suggestions?: Record<string, Suggestion> | null;
   salesFilled: boolean;
   closed: boolean;
   dirty: boolean;
@@ -337,16 +350,28 @@ export function StockCard({
   onSave: () => void;
 }) {
   const empty: StockBookItem = { opening: 0, openingEstimated: true, lastCounted: null, used: null, wasted: 0 };
+  const [showEnough, setShowEnough] = useState(false);
+  // Belanja hari ini: yang perlu dibeli dulu (paling cepat habis), item yang stoknya cukup dilipat (D-43).
+  // Item yang sudah diisi tetap tampil walau stoknya cukup.
+  const ordered =
+    mode === "belanja" && suggestions
+      ? [...items].sort((a, b) => (suggestions[a.id]?.order ?? 1e9) - (suggestions[b.id]?.order ?? 1e9))
+      : items;
+  const needsBuy = (i: StockCardItem) =>
+    !suggestions || (suggestions[i.id]?.buyQty ?? 0) > 0 || (drafts[i.id] ?? EMPTY_DRAFT).qty !== "";
+  const visible = mode === "belanja" && !showEnough ? ordered.filter(needsBuy) : ordered;
+  const hidden = ordered.length - visible.length;
   return (
     <section aria-label={mode === "belanja" ? "Belanja" : "Stok opname"}>
       <div className="glass divide-y divide-line/70 rounded-panel">
-        {items.map((item) =>
+        {visible.map((item) =>
           mode === "belanja" ? (
             <BuyRow
               key={item.id}
               item={item}
               draft={drafts[item.id] ?? EMPTY_DRAFT}
               book={book[item.id] ?? empty}
+              low={suggestions?.[item.id]?.low}
               onChange={(f, v) => onChange(item.id, f, v)}
             />
           ) : (
@@ -361,6 +386,16 @@ export function StockCard({
             />
           ),
         )}
+        {mode === "belanja" && suggestions && (hidden > 0 || showEnough) ? (
+          <button
+            type="button"
+            onClick={() => setShowEnough((v) => !v)}
+            className="flex w-full items-center justify-between px-4 py-3 text-left text-[14px] font-semibold text-brand-700 hover:bg-white/50"
+          >
+            {showEnough ? "Sembunyikan item yang stoknya cukup" : `Stok cukup (${hidden} item)`}
+            <span aria-hidden="true">{showEnough ? "−" : "+"}</span>
+          </button>
+        ) : null}
       </div>
 
       <div className="mt-3 flex items-center justify-between gap-3 px-1">

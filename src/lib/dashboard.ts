@@ -430,3 +430,38 @@ export function isNotableDiff(c: Pick<StockCheck, "untracked" | "unit" | "used">
   const min = isWholeUnit(c.unit) ? STOCK_DIFF_MIN_WHOLE : Math.max((c.used * STOCK_DIFF_MIN_PCT) / 100, 1e-9);
   return Math.abs(c.untracked) >= min;
 }
+
+/** Kebutuhan + stok sekarang + berapa hari stok cukup, untuk mengurutkan daftar belanja (D-43). */
+export type RankedNeed = ItemNeed & {
+  /** Stok tersedia (satuan stok); 0 untuk item yang tidak dipantau. */
+  stock: number;
+  /** Stok ÷ kebutuhan per hari (hari); 0 bila stok kosong. */
+  cover: number;
+  /**
+   * Menipis: perlu dibeli dan stok masih ada tapi kurang dari kebutuhan sehari. Stok 0 tidak ditandai (bisa memang
+   * habis, bisa belum pernah dicatat) supaya label tidak muncul di semua item saat aplikasi baru dipakai.
+   */
+  low: boolean;
+};
+
+/**
+ * Urutan belanja: item yang perlu dibeli dulu, mulai dari yang stoknya paling cepat habis (stok ÷ kebutuhan/hari);
+ * kebutuhan sudah memuat prediksi (hari ramai → kebutuhan besar → stok cepat habis). Item yang stoknya cukup di akhir.
+ * @param days jumlah hari yang dicakup `needs` (1 untuk hari fokus, 7 untuk total 7 hari)
+ */
+export function rankNeeds(needs: ItemNeed[], leftovers: LeftoverInfo[], days = 1): RankedNeed[] {
+  const stockBy = new Map(leftovers.map((l) => [l.ingredientId, l.qty]));
+  return needs
+    .map((n) => {
+      const stock = stockBy.get(n.item.id) ?? 0;
+      const perDay = n.need / Math.max(days, 1);
+      const cover = perDay > 0 ? stock / perDay : Number.POSITIVE_INFINITY;
+      return { ...n, stock, cover, low: n.buyQty > 0 && stock > 0 && stock < perDay };
+    })
+    .sort(
+      (a, b) =>
+        Number(b.buyQty > 0) - Number(a.buyQty > 0) ||
+        a.cover - b.cover ||
+        a.item.name.localeCompare(b.item.name, "id"),
+    );
+}

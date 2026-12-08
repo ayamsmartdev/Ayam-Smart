@@ -4,6 +4,7 @@ import { RecalculateButton } from "@/components/dataset/recalculate-button";
 import { LinkButton } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel } from "@/components/ui/panel";
+import { rankNeeds } from "@/lib/dashboard";
 import { loadDashboardPage } from "@/lib/data/dashboard";
 import { parseRekapDate } from "@/lib/data/rekap";
 import { getStockBook, getStockItems } from "@/lib/data/stock";
@@ -146,7 +147,12 @@ export default async function BahanPage({ searchParams }: PageProps<"/bahan">) {
             stockSavedAt={stock.book.savedAt}
             suggestions={
               stockDate === today && s.focusDate !== null
-                ? Object.fromEntries(s.needs.focus.map((n) => [n.item.id, n.buyQty]))
+                ? Object.fromEntries(
+                    rankNeeds(s.needs.focus, s.leftovers).map((n, order) => [
+                      n.item.id,
+                      { buyQty: n.buyQty, low: n.low, order },
+                    ]),
+                  )
                 : null
             }
           />

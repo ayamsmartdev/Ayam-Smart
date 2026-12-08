@@ -23,6 +23,7 @@ import {
   type StockDraft,
   stockDraftError,
   type StockMode,
+  type Suggestion,
 } from "./stock-card";
 
 const MAX_DAYS_BACK = 30;
@@ -61,8 +62,11 @@ export function StockSection({
   qtyByMenu: Record<string, number>;
   closed: boolean;
   stockSavedAt: string | null;
-  /** Rekomendasi beli per item (satuan beli) untuk tombol "Isi sesuai rekomendasi"; null = tidak ditampilkan. */
-  suggestions: Record<string, number> | null;
+  /**
+   * Rekomendasi per item untuk hari ini: jumlah beli (tombol "Isi sesuai rekomendasi"), menipis, dan urutan
+   * paling mendesak (D-43). Null untuk tanggal lain: urutan biasa, tanpa tombol.
+   */
+  suggestions: Record<string, Suggestion> | null;
 }) {
   const router = useRouter();
   const [drafts, setDrafts] = useState<Record<string, StockDraft>>(() =>
@@ -99,7 +103,7 @@ export function StockSection({
       const next = { ...d };
       for (const i of items) {
         const cur = next[i.id] ?? EMPTY_DRAFT;
-        const v = suggestions[i.id];
+        const v = suggestions[i.id]?.buyQty;
         if (cur.qty === "" && v !== undefined && v > 0) next[i.id] = { ...cur, qty: String(v).replace(".", ",") };
       }
       return next;
@@ -107,7 +111,7 @@ export function StockSection({
     setDirty(true);
   };
   const canFill =
-    suggestions !== null && items.some((i) => (drafts[i.id] ?? EMPTY_DRAFT).qty === "" && (suggestions[i.id] ?? 0) > 0);
+    suggestions !== null && items.some((i) => (drafts[i.id] ?? EMPTY_DRAFT).qty === "" && (suggestions[i.id]?.buyQty ?? 0) > 0);
 
   const payload = (): StockEntryInput[] =>
     items.map((i) => ({ itemId: i.id, ...draftToEntry(i, drafts[i.id] ?? EMPTY_DRAFT) }));
@@ -208,6 +212,7 @@ export function StockSection({
         drafts={drafts}
         book={book}
         mode={mode}
+        suggestions={suggestions}
         salesFilled={salesTotal > 0}
         closed={closed}
         dirty={dirty}

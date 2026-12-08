@@ -103,7 +103,7 @@ function IngredientForm({
   const [name, setName] = useState(initial?.name ?? "");
   const [kind, setKind] = useState<ItemKind>(initial?.kind ?? "bahan");
   const [unit, setUnit] = useState(initial?.unit ?? "");
-  const [trackStock, setTrackStock] = useState(initial?.trackStock ?? false);
+  const [trackStock, setTrackStock] = useState(initial?.trackStock ?? true);
   const [usePack, setUsePack] = useState(Boolean(initial?.purchaseUnit));
   const [purchaseUnit, setPurchaseUnit] = useState(initial?.purchaseUnit ?? "");
   const [perPack, setPerPack] = useState(
@@ -243,7 +243,7 @@ function IngredientForm({
         checked={trackStock}
         onChange={setTrackStock}
         title="Pantau stok"
-        hint="Muncul di catatan stok halaman Bahan (belanja dan sisa)."
+        hint="Stok dihitung otomatis dari belanja dan rekap. Matikan untuk item yang tidak perlu diurus."
       />
 
       <Button type="submit" className="w-full" disabled={pending || name.trim().length === 0 || unit.trim().length === 0}>

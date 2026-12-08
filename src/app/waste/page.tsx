@@ -16,8 +16,16 @@ import { WasteManager } from "./waste-manager";
 export const dynamic = "force-dynamic";
 
 const CHART_DAYS = 14;
+const RANGE_MAX_DAYS = 365;
 
-async function load(today: string) {
+/** Rentang riwayat pilihan pengguna (`?dari=&sampai=`), maks. 1 tahun ke belakang; null jika tidak valid / tidak ada. */
+function parseRange(dari: unknown, sampai: unknown, today: string): { from: string; to: string } | null {
+  const ok = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && addDays(v, 0) === v;
+  if (!ok(dari) || !ok(sampai) || dari > sampai || sampai > today || dari < addDays(today, -RANGE_MAX_DAYS)) return null;
+  return { from: dari, to: sampai };
+}
+
+async function load(today: string, range: { from: string; to: string } | null) {
   const { from, to } = wasteWindow(today);
   // Resep & penjualan 7 hari tidak bergantung pada daftar item → mulai sekarang, bersamaan.
   // Promise.resolve menjalankan query Supabase saat itu juga (query builder baru jalan saat di-then).
@@ -35,8 +43,10 @@ async function load(today: string) {
   recipesP.catch(() => {});
   salesP.catch(() => {});
   const options = await getWasteOptions();
-  const [rows, recipes, sales] = await Promise.all([
+  const [rows, rangeRows, recipes, sales] = await Promise.all([
     getWasteRows(DATASET, from, to, options),
+    // Rentang yang masih di dalam 30 hari cukup disaring dari data di atas; selain itu dibaca terpisah.
+    range && range.from < from ? getWasteRows(DATASET, range.from, range.to, options) : Promise.resolve(null),
     recipesP,
     salesP,
   ]);
@@ -59,11 +69,14 @@ async function load(today: string) {
     .filter((i) => i.qty > 0)
     .sort((a, b) => (b.ratePct ?? -1) - (a.ratePct ?? -1) || b.qty - a.qty);
   const summary = { records7: facts7.length, items };
-  return { options, rows, summary, from };
+  const history = range ? (rangeRows ?? rows.filter((r) => r.date >= range.from && r.date <= range.to)) : null;
+  return { options, rows, summary, from, history };
 }
 
-export default async function WastePage() {
+export default async function WastePage({ searchParams }: PageProps<"/waste">) {
   const today = todayWIB();
+  const { dari, sampai } = await searchParams;
+  const range = parseRange(dari, sampai, today);
   const header = (
     <PageHeader
       title="Food waste"
@@ -72,7 +85,7 @@ export default async function WastePage() {
   );
   let data;
   try {
-    data = await load(today);
+    data = await load(today, range);
   } catch {
     return (
       <>
@@ -81,7 +94,19 @@ export default async function WastePage() {
       </>
     );
   }
-  const { options, rows, summary, from } = data;
+  const { options, rows, summary, from, history } = data;
+  const slim = (list: typeof rows) =>
+    list.map(({ id, date, kind, itemId, itemName, unit, qty, reason, note }) => ({
+      id,
+      date,
+      kind,
+      itemId,
+      itemName,
+      unit,
+      qty,
+      reason,
+      note,
+    }));
   const from7 = addDays(today, -6);
   const q = (v: number, unit: string) =>
     formatQuantity(isWholeUnit(unit) ? Math.round(v * 10) / 10 : Math.round(v), unit);
@@ -146,17 +171,8 @@ export default async function WastePage() {
           <WasteManager
             menus={options.menus}
             bahan={options.bahan}
-            rows={rows.map(({ id, date, kind, itemId, itemName, unit, qty, reason, note }) => ({
-              id,
-              date,
-              kind,
-              itemId,
-              itemName,
-              unit,
-              qty,
-              reason,
-              note,
-            }))}
+            rows={slim(rows)}
+            range={range && history ? { ...range, rows: slim(history) } : null}
             today={today}
             minDate={from}
           />

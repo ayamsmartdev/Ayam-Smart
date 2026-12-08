@@ -4,12 +4,13 @@ import { ItemAvatar } from "@/components/dashboard/item-avatar";
 import { DatabaseDown } from "@/components/dataset/database-down";
 import { ForecastNotice } from "@/components/dataset/forecast-notice";
 import { RecalculateButton } from "@/components/dataset/recalculate-button";
+import { Badge } from "@/components/ui/badge";
 import { LinkButton } from "@/components/ui/button";
 import { GroupedList, ListRow } from "@/components/ui/grouped-list";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelTitle } from "@/components/ui/panel";
 import { buildAdvice } from "@/lib/advice";
-import { isNotableDiff } from "@/lib/dashboard";
+import { isNotableDiff, rankNeeds } from "@/lib/dashboard";
 import { loadDashboardPage } from "@/lib/data/dashboard";
 import { formatDayLong, formatDayMonth, relativeDayLabel, todayWIB } from "@/lib/date";
 import { formatNumber, formatPercent, formatQuantity } from "@/lib/format";
@@ -33,15 +34,8 @@ export default async function BerandaPage() {
     );
   }
   const { snapshot: s } = page;
-  // Belanja hari fokus: item dipantau dulu, lalu bahan baku sebelum perlengkapan, lalu nama.
-  const toBuy = s.needs.focus
-    .filter((n) => n.buyQty > 0)
-    .sort(
-      (a, b) =>
-        Number(b.item.trackStock) - Number(a.item.trackStock) ||
-        (a.item.kind === b.item.kind ? 0 : a.item.kind === "bahan" ? -1 : 1) ||
-        a.item.name.localeCompare(b.item.name, "id"),
-    );
+  // Belanja hari fokus: yang stoknya paling cepat habis dulu (D-43).
+  const toBuy = rankNeeds(s.needs.focus, s.leftovers).filter((n) => n.buyQty > 0);
   const hasNeeds = s.focusDate !== null && s.needs.focus.length > 0;
   const focusRel = s.focusDate ? relativeDayLabel(s.focusDate, today) : "";
   // "Belanja untuk besok · Kamis, 10 Desember"; untuk hari lain cukup "Belanja untuk Sabtu, 12 Desember".
@@ -99,6 +93,11 @@ export default async function BerandaPage() {
                           <li key={n.item.id} className="flex items-center gap-3 px-3 py-2.5">
                             <ItemAvatar name={n.item.name} kind={n.item.kind} className="size-8 text-[13px]" />
                             <span className="min-w-0 flex-1 truncate text-[15px] font-medium">{n.item.name}</span>
+                            {n.low ? (
+                              <Badge tone="sambal" className="shrink-0">
+                                Menipis
+                              </Badge>
+                            ) : null}
                             <span className="shrink-0 text-[17px] font-bold tabular-nums">
                               {formatQuantity(n.buyQty, n.buyUnit)}
                             </span>

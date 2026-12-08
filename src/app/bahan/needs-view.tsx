@@ -2,9 +2,11 @@
 
 import { useState } from "react";
 import { ItemAvatar } from "@/components/dashboard/item-avatar";
+import { Badge } from "@/components/ui/badge";
 import { GroupedList, ListRow } from "@/components/ui/grouped-list";
 import { Segmented } from "@/components/ui/segmented";
 import { formatQuantity } from "@/lib/format";
+import { type LeftoverInfo, rankNeeds, type RankedNeed } from "@/lib/dashboard";
 import type { ItemNeed } from "@/lib/inventory";
 import { isWholeUnit } from "@/lib/units";
 
@@ -13,9 +15,7 @@ const sameMeasure = (buyUnit: string, unit: string) =>
   (buyUnit === "kg" && unit === "gram") || (buyUnit === "liter" && unit === "ml");
 
 type Range = "fokus" | "minggu";
-type Stock = { ingredientId: string; qty: number; estimated: boolean };
-
-function NeedRows({ needs, stock }: { needs: ItemNeed[]; stock: Stock[] }) {
+function NeedRows({ needs, stock }: { needs: RankedNeed[]; stock: LeftoverInfo[] }) {
   return (
     <>
       {needs.map((n) => {
@@ -30,11 +30,16 @@ function NeedRows({ needs, stock }: { needs: ItemNeed[]; stock: Stock[] }) {
             title={n.item.name}
             subtitle={
               <>
+                {n.low ? (
+                  <Badge tone="sambal" className="mr-1.5 px-2 py-0 text-[11px]">
+                    Menipis
+                  </Badge>
+                ) : null}
                 {n.basis === "pemakaian" ? "Rata-rata pakai" : "Butuh"} {formatQuantity(n.recommended, unit)}
                 {st ? (
                   <>
                     {" · "}stok {st.estimated ? "±" : ""}
-                    {formatQuantity(st.qty, unit)}
+                    {formatQuantity(isWholeUnit(unit) ? Math.round(st.qty) : Math.round(st.qty * 100) / 100, unit)}
                   </>
                 ) : null}
               </>
@@ -77,10 +82,11 @@ export function NeedsView({
   /** Label singkat tombol, mis. "Besok" atau nama hari. */
   focusShort: string;
   weekLabel: string;
-  stock: Stock[];
+  stock: LeftoverInfo[];
 }) {
   const [range, setRange] = useState<Range>("fokus");
-  const needs = range === "fokus" ? focus : week;
+  // Urutan: perlu dibeli & paling cepat habis dulu, stok cukup di akhir (D-43).
+  const needs = range === "fokus" ? rankNeeds(focus, stock, 1) : rankNeeds(week, stock, 7);
   const groups = [
     { title: "Bahan baku", rows: needs.filter((n) => n.item.kind === "bahan") },
     { title: "Perlengkapan", rows: needs.filter((n) => n.item.kind === "perlengkapan") },

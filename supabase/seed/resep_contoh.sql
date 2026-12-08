@@ -17,22 +17,22 @@ create temporary table contoh_item (name text, unit text, kind text, track_stock
 insert into contoh_item values
   ('Tepung bumbu',       'gram',   'bahan',        true,  'pack',  1000, false),
   ('Minyak goreng',      'ml',     'bahan',        true,  'liter', 1000, false),
-  ('Beras',              'gram',   'bahan',        false, 'kg',    1000, false),
-  ('Cabai rawit',        'gram',   'bahan',        false, 'kg',    1000, false),
-  ('Bawang putih',       'gram',   'bahan',        false, 'kg',    1000, false),
-  ('Kecap manis',        'ml',     'bahan',        false, 'botol',  600, false),
-  ('Keju',               'gram',   'bahan',        false, 'pack',   250, false),
-  ('Mayones',            'gram',   'bahan',        false, 'pack',  1000, false),
+  ('Beras',              'gram',   'bahan',        true,  'kg',    1000, false),
+  ('Cabai rawit',        'gram',   'bahan',        true,  'kg',    1000, false),
+  ('Bawang putih',       'gram',   'bahan',        true,  'kg',    1000, false),
+  ('Kecap manis',        'ml',     'bahan',        true,  'botol',  600, false),
+  ('Keju',               'gram',   'bahan',        true,  'pack',   250, false),
+  ('Mayones',            'gram',   'bahan',        true,  'pack',  1000, false),
   ('Saos sambal',        'sachet', 'bahan',        true,  'pack',    15, false),
-  ('Kentang beku',       'gram',   'bahan',        false, 'pack',  1000, false),
-  ('Nugget ayam',        'pcs',    'bahan',        false, 'pack',    20, false),
-  ('Bakso',              'pcs',    'bahan',        false, 'pack',    50, false),
-  ('Sosis',              'pcs',    'bahan',        false, 'pack',    20, false),
-  ('Ikan lele',          'ekor',   'bahan',        false, 'kg',       5, true),
-  ('Kulit ayam',         'gram',   'bahan',        false, 'kg',    1000, false),
+  ('Kentang beku',       'gram',   'bahan',        true,  'pack',  1000, false),
+  ('Nugget ayam',        'pcs',    'bahan',        true,  'pack',    20, false),
+  ('Bakso',              'pcs',    'bahan',        true,  'pack',    50, false),
+  ('Sosis',              'pcs',    'bahan',        true,  'pack',    20, false),
+  ('Ikan lele',          'ekor',   'bahan',        true,  'kg',       5, true),
+  ('Kulit ayam',         'gram',   'bahan',        true,  'kg',    1000, false),
   ('Styrofoam',          'pcs',    'perlengkapan', true,  'pak',     50, false),
-  ('Cup kertas',         'pcs',    'perlengkapan', false, 'pak',     50, false),
-  ('Sendok plastik',     'pcs',    'perlengkapan', false, 'pak',    100, false);
+  ('Cup kertas',         'pcs',    'perlengkapan', true,  'pak',     50, false),
+  ('Sendok plastik',     'pcs',    'perlengkapan', true,  'pak',    100, false);
 
 create temporary table contoh_resep (menu text, item text, qty numeric) on commit drop;
 insert into contoh_resep values

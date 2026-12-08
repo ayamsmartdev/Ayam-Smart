@@ -102,11 +102,13 @@ export function buildAdvice(s: DashboardSnapshot): AdviceItem[] {
   if (focus) {
     const ratio = upperRatio(s, focus);
     const resep = s.needs.focus.filter((n) => n.basis === "resep");
+    // Stok sebenarnya (bukan `stockUsed`, yang dibatasi setinggi rekomendasi) + rencana beli.
+    const stockBy = new Map(s.leftovers.map((l) => [l.ingredientId, l.qty]));
     if (ratio !== null && resep.length > 0) {
       const short = resep
         .map((n) => {
           const whole = isWholeUnit(n.item.unit);
-          const available = n.stockUsed + n.buyQty * n.conversion;
+          const available = (stockBy.get(n.item.id) ?? n.stockUsed) + n.buyQty * n.conversion;
           const upper = n.need * ratio;
           const lack = whole ? Math.ceil(upper) - Math.floor(available) : upper - available;
           const min = Math.max(whole ? RISK_MIN_PIECES : 0, (upper * RISK_MIN_PCT) / 100);

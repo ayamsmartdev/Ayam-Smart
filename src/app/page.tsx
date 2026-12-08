@@ -1,4 +1,5 @@
 import { SalesChartLazy } from "@/components/charts/sales-chart-lazy";
+import { AdvicePanel } from "@/components/dashboard/advice-panel";
 import { DatabaseDown } from "@/components/dataset/database-down";
 import { ForecastNotice } from "@/components/dataset/forecast-notice";
 import { RecalculateButton } from "@/components/dataset/recalculate-button";
@@ -6,6 +7,7 @@ import { LinkButton } from "@/components/ui/button";
 import { GroupedList, ListRow } from "@/components/ui/grouped-list";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelTitle } from "@/components/ui/panel";
+import { buildAdvice } from "@/lib/advice";
 import { loadDashboardPage } from "@/lib/data/dashboard";
 import { formatDayLong, formatDayMonth, relativeDayLabel, todayWIB } from "@/lib/date";
 import { formatNumber, formatPercent } from "@/lib/format";
@@ -35,6 +37,8 @@ export default async function BerandaPage() {
   const ranked = [...s.categories].sort((a, b) => b.last7 - a.last7);
   const top = Math.max(ranked[0]?.last7 ?? 0, 1);
   const noData = s.lastDataDate === null;
+  // Saran dihitung dari angka yang sudah dimuat di atas (tanpa query tambahan).
+  const advice = buildAdvice(s);
 
   return (
     <>
@@ -100,6 +104,8 @@ export default async function BerandaPage() {
                 </div>
               ) : null}
             </Panel>
+
+            <AdvicePanel items={advice} />
 
             <Panel aria-labelledby="chart-title">
               <PanelTitle id="chart-title" className="mb-3">

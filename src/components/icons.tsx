@@ -123,3 +123,17 @@ export const DownloadIcon = (p: P) => (
     <path d="M4.5 15v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3" />
   </Icon>
 );
+
+export const AlertIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M10.3 4.6 3.4 17a2 2 0 0 0 1.7 3h13.8a2 2 0 0 0 1.7-3L13.7 4.6a2 2 0 0 0-3.4 0z" />
+    <path d="M12 9.5v4M12 16.8h.01" />
+  </Icon>
+);
+
+export const CheckCircleIcon = (p: P) => (
+  <Icon {...p}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="m8.5 12.2 2.4 2.4 4.6-4.9" />
+  </Icon>
+);

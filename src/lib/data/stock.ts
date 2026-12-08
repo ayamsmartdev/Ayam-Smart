@@ -1,18 +1,25 @@
 import "server-only";
 import { addDays } from "@/lib/date";
 import { DATASET } from "@/lib/dataset";
+import { LEDGER_DAYS } from "@/lib/dashboard";
+import { selectAll } from "@/lib/data/select-all";
+import { getWasteFacts } from "@/lib/data/waste";
 import {
+  averageDailyUsage,
   type Conversion,
   CONVERSION_WINDOW_DAYS,
   conversionFor,
   entryFromRow,
-  findPreviousLeftover,
-  LEFTOVER_LOOKBACK_DAYS,
+  itemLedger,
   type StockEntry,
   type StockItem,
+  stockDays,
   STOCK_ROW_COLUMNS,
   type StockRow,
+  usedByRecap,
+  wasteUnitsByDate,
 } from "@/lib/inventory";
+import { isWholeUnit } from "@/lib/units";
 import { getSupabase } from "@/lib/supabase-server";
 
 /** Item dipantau untuk kartu stok di halaman Bahan (T-43 2b-2). */
@@ -25,11 +32,26 @@ export type StockItemView = StockItem & {
   conversion: Conversion;
 };
 
-/** Stok tercatat pada satu tanggal + sisa terakhir sebelumnya per item. */
-export type StockDayData = {
+/** Buku stok satu item untuk kartu di halaman Bahan (D-42). */
+export type StockBookItem = {
+  /** Stok saat buka tanggal itu (= tutup hari sebelumnya, dari buku stok). */
+  opening: number;
+  /** True jika `opening` perkiraan (hari sebelumnya tidak di-stok opname). */
+  openingEstimated: boolean;
+  /** Stok opname terakhir sebelum tanggal itu; null jika belum pernah dihitung (dianggap mulai dari 0). */
+  lastCounted: string | null;
+  /** Terpakai tanggal itu menurut rekap × resep (atau rata-rata pemakaian); null jika belum diketahui. */
+  used: number | null;
+  /** Food waste item ini yang tercatat pada tanggal itu. */
+  wasted: number;
+};
+
+export type StockBook = {
+  /** Catatan stok tanggal itu (belanja / hasil stok opname). */
   entries: Record<string, StockEntry>;
-  /** Sisa terakhir sebelum tanggal ini (hari tutup dilewati); null = tidak diketahui. */
-  previousLeftover: Record<string, number | null>;
+  items: Record<string, StockBookItem>;
+  qtyByMenu: Record<string, number>;
+  closed: boolean;
   /** Waktu terakhir stok tanggal ini disimpan (ISO) atau null. */
   savedAt: string | null;
 };
@@ -97,46 +119,115 @@ export async function getStockItems(date: string): Promise<StockItemView[]> {
   });
 }
 
-/** Stok satu tanggal + sisa terakhir sebelumnya (melewati hari tutup). */
-export async function getStockDay(date: string): Promise<StockDayData> {
+/** Buku stok 60 hari s.d. tanggal itu untuk item dipantau: stok saat buka, pemakaian, waste (D-42). */
+export async function getStockBook(
+  date: string,
+  itemsSource: StockItemView[] | Promise<StockItemView[]>,
+): Promise<StockBook> {
   const supabase = getSupabase();
-  const from = addDays(date, -LEFTOVER_LOOKBACK_DAYS);
-  const [rows, closedDays] = await Promise.all([
-    supabase
-      .from("daily_stock")
-      .select(`ingredient_id, stock_date, updated_at, ${STOCK_ROW_COLUMNS}`)
-      .eq("dataset", DATASET)
-      .gte("stock_date", from)
-      .lte("stock_date", date)
-      .limit(5000),
+  const from = addDays(date, -(LEDGER_DAYS - 1));
+  const [rows, sales, closedDays, waste] = await Promise.all([
+    selectAll<StockRow & { ingredient_id: string; stock_date: string; updated_at: string }>((f, t) =>
+      supabase
+        .from("daily_stock")
+        .select(`ingredient_id, stock_date, updated_at, ${STOCK_ROW_COLUMNS}`)
+        .eq("dataset", DATASET)
+        .gte("stock_date", from)
+        .lte("stock_date", date)
+        .order("stock_date")
+        .order("ingredient_id")
+        .range(f, t),
+    ),
+    selectAll<{ sale_date: string; menu_id: string; qty: number }>((f, t) =>
+      supabase
+        .from("daily_sales")
+        .select("sale_date, menu_id, qty")
+        .eq("dataset", DATASET)
+        .gte("sale_date", from)
+        .lte("sale_date", date)
+        .order("sale_date")
+        .order("menu_id")
+        .range(f, t),
+    ),
     supabase
       .from("daily_context")
       .select("ctx_date")
       .eq("dataset", DATASET)
       .eq("tag", "tutup")
       .gte("ctx_date", from)
-      .lte("ctx_date", addDays(date, -1)),
+      .lte("ctx_date", date),
+    getWasteFacts(DATASET, from, date),
   ]);
-  if (rows.error) throw rows.error;
   if (closedDays.error) throw closedDays.error;
+  // Daftar item boleh dibaca bersamaan dengan query di atas (diteruskan sebagai promise).
+  const items = await itemsSource;
 
-  type Row = StockRow & { ingredient_id: string; stock_date: string; updated_at: string };
-  const all = (rows.data ?? []) as Row[];
-  const today = all.filter((r) => r.stock_date === date);
-  const leftoverBy: Record<string, Record<string, number | null>> = {};
-  for (const r of all) {
-    if (r.stock_date >= date) continue;
-    (leftoverBy[r.ingredient_id] ??= {})[r.stock_date] = entryFromRow(r).leftover;
-  }
-  const previousDates = Array.from({ length: LEFTOVER_LOOKBACK_DAYS }, (_, i) => addDays(date, -(i + 1)));
   const closed = new Set((closedDays.data ?? []).map((r) => r.ctx_date as string));
-  const ids = new Set([...Object.keys(leftoverBy), ...today.map((r) => r.ingredient_id)]);
+  const salesByDate = new Map<string, Record<string, number>>();
+  for (const r of sales) {
+    if (closed.has(r.sale_date)) continue;
+    (salesByDate.get(r.sale_date) ?? salesByDate.set(r.sale_date, {}).get(r.sale_date)!)[r.menu_id] = Number(r.qty);
+  }
+  const entriesBy = new Map<string, Map<string, StockEntry>>();
+  for (const r of rows) {
+    (entriesBy.get(r.ingredient_id) ?? entriesBy.set(r.ingredient_id, new Map()).get(r.ingredient_id)!).set(
+      r.stock_date,
+      entryFromRow(r),
+    );
+  }
+  const yesterday = addDays(date, -1);
+  const days14 = Array.from({ length: CONVERSION_WINDOW_DAYS }, (_, i) => addDays(yesterday, i - CONVERSION_WINDOW_DAYS + 1));
 
+  const bookItems: Record<string, StockBookItem> = {};
+  for (const item of items) {
+    const entries = entriesBy.get(item.id) ?? new Map<string, StockEntry>();
+    const hasRecipe = Object.keys(item.perPortion).length > 0;
+    const whole = isWholeUnit(item.unit);
+    const recapOn = (d: string) => {
+      if (!hasRecipe || closed.has(d)) return null;
+      const s = salesByDate.get(d);
+      return s ? usedByRecap(s, item.perPortion) : null;
+    };
+    const usage = hasRecipe
+      ? null
+      : averageDailyUsage(
+          stockDays({
+            dates: days14,
+            entries,
+            closed,
+            conversion: item.conversion.value,
+            contentVaries: item.contentVaries,
+            whole,
+            usedByRecapOn: recapOn,
+          }),
+        );
+    const ledger = itemLedger({
+      item,
+      perPortion: item.perPortion,
+      entries,
+      salesByDate,
+      closed,
+      waste,
+      conversion: item.conversion.value,
+      from,
+      end: yesterday,
+      usagePerDay: usage,
+    });
+    bookItems[item.id] = {
+      opening: ledger.closing,
+      openingEstimated: ledger.estimated,
+      lastCounted: ledger.lastCounted,
+      used: closed.has(date) ? 0 : hasRecipe ? recapOn(date) : usage,
+      wasted: wasteUnitsByDate(waste, item.id, item.perPortion).get(date) ?? 0,
+    };
+  }
+
+  const today = rows.filter((r) => r.stock_date === date);
   return {
     entries: Object.fromEntries(today.map((r) => [r.ingredient_id, entryFromRow(r)])),
-    previousLeftover: Object.fromEntries(
-      [...ids].map((id) => [id, findPreviousLeftover(previousDates, leftoverBy[id] ?? {}, closed)]),
-    ),
+    items: bookItems,
+    qtyByMenu: closed.has(date) ? {} : (salesByDate.get(date) ?? {}),
+    closed: closed.has(date),
     savedAt: today.map((r) => r.updated_at).sort().at(-1) ?? null,
   };
 }

@@ -7,9 +7,11 @@ import { saveStock } from "@/actions/rekap";
 import { ChevronLeftIcon, ChevronRightIcon } from "@/components/icons";
 import { useLeaveGuard } from "@/components/hooks/use-leave-guard";
 import { Button } from "@/components/ui/button";
+import { Segmented } from "@/components/ui/segmented";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Toast } from "@/components/ui/toast";
 import { addDays, formatDayLong, relativeDayLabel } from "@/lib/date";
+import type { StockBookItem } from "@/lib/data/stock";
 import type { StockEntry, StockEntryInput } from "@/lib/inventory";
 import {
   draftToEntry,
@@ -20,7 +22,7 @@ import {
   type StockCardItem,
   type StockDraft,
   stockDraftError,
-  type StockEstimate,
+  type StockMode,
 } from "./stock-card";
 
 const MAX_DAYS_BACK = 30;
@@ -36,37 +38,38 @@ function formatSavedAt(iso: string): string {
 }
 
 /**
- * Catat stok semua item dipantau (D-29, D-36) di halaman Bahan: belanja kapan saja, sisa stok saat menghitung stok.
- * Dataset aktif (D-37). Porsi terjual dibaca dari rekap yang sudah tersimpan untuk menghitung selisih.
+ * Catat stok item dipantau di halaman Bahan (D-42): sehari-hari cukup belanja (stok berkurang otomatis dari
+ * rekap × resep dan food waste); stok opname kapan pun pengguna mau untuk mengoreksi stok.
+ * Dataset aktif (D-37).
  */
 export function StockSection({
   items,
   date,
   today,
   entries,
-  previousLeftover,
+  book,
   qtyByMenu,
   closed,
   stockSavedAt,
-  wasteByItem,
-  estimates,
+  suggestions,
 }: {
   items: StockCardItem[];
   date: string;
   today: string;
   entries: Record<string, StockEntry>;
-  previousLeftover: Record<string, number | null>;
+  book: Record<string, StockBookItem>;
   qtyByMenu: Record<string, number>;
   closed: boolean;
   stockSavedAt: string | null;
-  wasteByItem: Record<string, number>;
-  estimates?: Record<string, StockEstimate>;
+  /** Rekomendasi beli per item (satuan beli) untuk tombol "Isi sesuai rekomendasi"; null = tidak ditampilkan. */
+  suggestions: Record<string, number> | null;
 }) {
   const router = useRouter();
   const [drafts, setDrafts] = useState<Record<string, StockDraft>>(() =>
     Object.fromEntries(items.map((i) => [i.id, entryToDraft(i, entries[i.id])])),
   );
   const [savedAt, setSavedAt] = useState(stockSavedAt);
+  const [mode, setMode] = useState<StockMode>("belanja");
   const [dirty, setDirty] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [needPin, setNeedPin] = useState(false);
@@ -89,6 +92,23 @@ export function StockSection({
     setDirty(true);
   };
 
+  /** Isi kolom belanja yang masih kosong dengan rekomendasi (kolom yang sudah diisi tidak ditimpa). */
+  const fillSuggestions = () => {
+    if (!suggestions) return;
+    setDrafts((d) => {
+      const next = { ...d };
+      for (const i of items) {
+        const cur = next[i.id] ?? EMPTY_DRAFT;
+        const v = suggestions[i.id];
+        if (cur.qty === "" && v !== undefined && v > 0) next[i.id] = { ...cur, qty: String(v).replace(".", ",") };
+      }
+      return next;
+    });
+    setDirty(true);
+  };
+  const canFill =
+    suggestions !== null && items.some((i) => (drafts[i.id] ?? EMPTY_DRAFT).qty === "" && (suggestions[i.id] ?? 0) > 0);
+
   const payload = (): StockEntryInput[] =>
     items.map((i) => ({ itemId: i.id, ...draftToEntry(i, drafts[i.id] ?? EMPTY_DRAFT) }));
 
@@ -103,7 +123,7 @@ export function StockSection({
     setNeedPin(false);
     setSavedAt(hasValues ? result.savedAt : null);
     setDirty(false);
-    setToast(hasValues ? "Stok tersimpan." : "Catatan stok tanggal ini dihapus.");
+    setToast(hasValues ? (mode === "belanja" ? "Belanja tersimpan." : "Stok opname tersimpan.") : "Catatan stok tanggal ini dihapus.");
     return true;
   };
 
@@ -157,30 +177,43 @@ export function StockSection({
         </Link>
       </div>
 
-      {closed ? (
-        <p className="px-1 text-[13px] text-ink-soft">Tanggal ini ditandai warung tutup; stok tetap bisa dicatat.</p>
-      ) : salesTotal === 0 ? (
+      <Segmented
+        label="Jenis catatan stok"
+        value={mode}
+        onChange={setMode}
+        options={[
+          { value: "belanja", label: "Belanja" },
+          { value: "opname", label: "Stok opname" },
+        ]}
+      />
+
+      {mode === "belanja" ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <p className="text-[13px] text-ink-soft">Isi yang dibeli saja. Stok berkurang otomatis dari rekap porsi × resep.</p>
+          {canFill ? (
+            <Button variant="plain" onClick={fillSuggestions} className="shrink-0">
+              Isi sesuai rekomendasi
+            </Button>
+          ) : null}
+        </div>
+      ) : (
         <p className="px-1 text-[13px] text-ink-soft">
-          Porsi terjual tanggal ini belum direkap, jadi selisih stok belum bisa dihitung.{" "}
-          <Link href={`/rekap?tanggal=${date}`} className="font-semibold text-brand-700">
-            Isi rekap
-          </Link>
+          Hitung stok yang ada (sebaiknya saat tutup, setelah rekap diisi), lalu isi hasilnya. Boleh sebagian item saja.
+          {closed ? " Tanggal ini ditandai warung tutup." : salesTotal === 0 ? " Rekap porsi tanggal ini belum diisi." : ""}
         </p>
-      ) : null}
+      )}
 
       <StockCard
         items={items}
         drafts={drafts}
-        previousLeftover={previousLeftover}
-        qtyByMenu={qtyByMenu}
+        book={book}
+        mode={mode}
         salesFilled={salesTotal > 0}
         closed={closed}
         dirty={dirty}
         invalid={invalid}
         pending={pending}
-        savedLabel={savedAt ? `Stok tersimpan ${formatSavedAt(savedAt)}.` : null}
-        wasteByItem={wasteByItem}
-        estimates={estimates}
+        savedLabel={savedAt ? `Tersimpan ${formatSavedAt(savedAt)}.` : null}
         onChange={update}
         onSave={save}
       />

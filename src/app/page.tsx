@@ -191,9 +191,9 @@ export default async function BerandaPage() {
                     value: s.stats.stockCheck.length === 0 ? "—" : notable.length === 0 ? "Cocok" : `${notable.length} item`,
                     note:
                       s.stats.stockCheck.length === 0
-                        ? "isi belanja & sisa stok"
+                        ? "belum ada stok opname 7 hari"
                         : notable.length === 0
-                          ? `${s.stats.stockCheck.length} item dipantau`
+                          ? `stok opname ${s.stats.stockCheck.length} item`
                           : `${notable[0].name.toLowerCase()} ${notable[0].untracked > 0 ? "kurang" : "lebih"} ${qty(Math.abs(notable[0].untracked), notable[0].unit)}`,
                     noteClass: "text-ink-soft",
                     valueClass: notable.length > 0 ? "text-kriuk-700" : s.stats.stockCheck.length > 0 ? "text-daun-600" : "",
@@ -215,7 +215,7 @@ export default async function BerandaPage() {
               </dl>
               {notable.length > 0 ? (
                 <p className="mt-2 px-1 text-[13px] leading-relaxed text-ink-soft">
-                  Kurang = tidak ada di rekap maupun food waste. Lebih = sisa di atas hitungan.
+                  Dari stok opname: kurang = tidak ada di rekap maupun food waste, lebih = di atas perkiraan.
                 </p>
               ) : null}
             </section>

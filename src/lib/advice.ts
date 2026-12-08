@@ -3,7 +3,7 @@
  * Murni (tanpa database, tanpa query tambahan) — hanya membaca `DashboardSnapshot`.
  */
 import { type DashboardSnapshot, isNotableDiff } from "@/lib/dashboard";
-import { formatDayShort, relativeDayLabel } from "@/lib/date";
+import { addDays, formatDayShort, relativeDayLabel } from "@/lib/date";
 import { formatNumber, formatPercent, formatQuantity } from "@/lib/format";
 import { isWholeUnit } from "@/lib/units";
 
@@ -21,7 +21,8 @@ export type AdviceItem = {
     | "normal"
     | "peak"
     | "covered"
-    | "trend-down";
+    | "trend-down"
+    | "so-due";
   tone: AdviceTone;
   title: string;
   detail: string;
@@ -39,6 +40,8 @@ export const TREND_DOWN_PCT = 15;
 export const RISK_MIN_PIECES = 3;
 export const RISK_MIN_PCT = 5;
 export const MAX_ADVICE = 4;
+/** Item dipantau yang tidak di-stok opname lebih dari sekian hari diberi pengingat. */
+export const SO_REMINDER_DAYS = 7;
 
 const ORDER: AdviceItem["id"][] = [
   "risk-short",
@@ -50,6 +53,7 @@ const ORDER: AdviceItem["id"][] = [
   "peak",
   "covered",
   "trend-down",
+  "so-due",
   "risk-safe",
 ];
 
@@ -235,6 +239,21 @@ export function buildAdvice(s: DashboardSnapshot): AdviceItem[] {
           : "Dibanding 7 hari sebelumnya.",
       });
     }
+  }
+
+  // ── Pengingat stok opname: perkiraan stok bisa melenceng pelan-pelan tanpa hitungan berkala (D-42) ──
+  const dueBefore = addDays(s.today, -SO_REMINDER_DAYS);
+  const due = s.leftovers.filter((l) => l.date === null || l.date < dueBefore);
+  if (due.length > 0) {
+    const names = due.map((l) => l.name);
+    items.push({
+      id: "so-due",
+      tone: "info",
+      title: "Waktunya stok opname",
+      detail: `${names.slice(0, 2).join(", ")}${names.length > 2 ? ` +${names.length - 2} item` : ""} belum dihitung lebih dari ${SO_REMINDER_DAYS} hari.`,
+      href: "/bahan#stok-title",
+      linkLabel: "Hitung stok",
+    });
   }
 
   return items.sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id)).slice(0, MAX_ADVICE);

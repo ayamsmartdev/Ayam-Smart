@@ -303,32 +303,6 @@ export function stockDays(input: {
   return out;
 }
 
-export type StockDiffTotal = {
-  /** Σ selisih harian (satuan stok). */
-  difference: number;
-  /** Σ selisih dikurangi waste item ini yang tercatat di hari-hari itu. */
-  untracked: number;
-  /** Jumlah hari yang selisihnya bisa dihitung. */
-  days: number;
-};
-
-/** Jumlah selisih beberapa hari; null jika belum ada hari yang bisa dihitung. */
-export function stockDiffTotal(
-  days: { date: string; day: StockDay }[],
-  wasteByDate: ReadonlyMap<string, number> = new Map(),
-): StockDiffTotal | null {
-  let difference = 0;
-  let untracked = 0;
-  let count = 0;
-  for (const { date, day } of days) {
-    if (day.difference === null) continue;
-    difference += day.difference;
-    untracked += day.difference - (wasteByDate.get(date) ?? 0);
-    count += 1;
-  }
-  return count > 0 ? { difference: round2(difference), untracked: round2(untracked), days: count } : null;
-}
-
 /** Rata-rata pemakaian aktual per hari buka; null jika kurang dari MIN_USAGE_DAYS hari terhitung. */
 export function averageDailyUsage(days: { day: StockDay }[]): number | null {
   const used = days.map((d) => d.day.used).filter((u): u is number => u !== null);
@@ -442,22 +416,43 @@ export function itemNeeds(input: {
   return out;
 }
 
-export type RunningStock = {
-  /** Perkiraan stok saat tutup pada tanggal `end` (satuan stok). */
-  value: number;
-  /** Tanggal sisa terakhir yang benar-benar dihitung (stok opname / sisa harian). */
-  countedDate: string;
-  /** True jika ada belanja/pemakaian sesudah tanggal hitung → angka perkiraan, bukan hasil hitung. */
+/** Satu hari di buku stok satu item (satuan stok). */
+export type LedgerDay = {
+  date: string;
+  /** Stok saat buka (penutupan hari sebelumnya). */
+  opening: number;
+  bought: number;
+  /** Terpakai: rekap × resep (atau rata-rata pemakaian) + food waste tercatat. */
+  used: number;
+  /** Perkiraan sisa saat tutup = buka + dibeli − terpakai (boleh negatif = ada yang tidak tercatat). */
+  expected: number;
+  /** Hasil stok opname hari itu; null jika tidak dihitung. */
+  counted: number | null;
+  /** Perkiraan − hitungan (> 0 tidak tercatat, < 0 lebih dari perkiraan); null tanpa hitungan / hitungan pertama. */
+  diff: number | null;
+  /** Stok saat tutup yang dibawa ke hari berikutnya: hitungan bila ada, selain itu perkiraan (minimal 0). */
+  closing: number;
+};
+
+export type Ledger = {
+  days: LedgerDay[];
+  /** Stok saat tutup pada tanggal terakhir. */
+  closing: number;
+  /** Tanggal stok opname terakhir dalam rentang; null jika belum pernah dihitung (dianggap mulai dari 0). */
+  lastCounted: string | null;
+  /** True jika `closing` hasil perkiraan (bukan hitungan di tanggal terakhir). */
   estimated: boolean;
 };
 
 /**
- * Stok berjalan (T-43 2b-2): sisa tidak wajib dihitung setiap hari. Mulai dari sisa terakhir yang dihitung,
- * lalu tiap hari sesudahnya + dibeli − terpakai, sampai `end`. Hari tutup tidak mengurangi stok.
- * Null jika belum pernah ada sisa yang dihitung.
- * @param usedOn pemakaian pada tanggal itu (rekap × resep, atau rata-rata pemakaian); null = tidak diketahui (0)
+ * Buku stok otomatis (D-42): stok berkurang sendiri dari rekap × resep dan food waste, bertambah dari belanja,
+ * dan dikoreksi setiap ada stok opname (sisa stok yang dihitung). Item yang belum pernah dihitung mulai dari 0.
+ * Hari tutup tidak mengurangi stok (kecuali waste yang dicatat).
+ * @param usedOn pemakaian di luar waste pada tanggal itu; null = tidak diketahui (0)
+ * @param wasteOn food waste tercatat pada tanggal itu (satuan stok)
  */
-export function runningStock(input: {
+export function stockLedger(input: {
+  from: string;
   end: string;
   entries: ReadonlyMap<string, StockEntry>;
   closed: ReadonlySet<string>;
@@ -465,22 +460,26 @@ export function runningStock(input: {
   contentVaries: boolean;
   whole: boolean;
   usedOn: (date: string) => number | null;
-}): RunningStock | null {
-  const counted = latestLeftover(input.entries, input.end);
-  if (!counted) return null;
-  let value = counted.value;
-  let estimated = false;
-  for (let d = addDays(counted.date, 1); d <= input.end; d = addDays(d, 1)) {
+  wasteOn?: (date: string) => number;
+}): Ledger {
+  const days: LedgerDay[] = [];
+  let value = 0;
+  let lastCounted: string | null = null;
+  for (let d = input.from; d <= input.end; d = addDays(d, 1)) {
     const entry = input.entries.get(d);
     const { bought } = entry
       ? boughtInStockUnits(entry, input.conversion, input.contentVaries, input.whole)
       : { bought: 0 };
-    const used = input.closed.has(d) ? 0 : (input.usedOn(d) ?? 0);
-    if (bought !== 0 || used !== 0) estimated = true;
-    value += bought - used;
+    const used = round2((input.closed.has(d) ? 0 : (input.usedOn(d) ?? 0)) + (input.wasteOn?.(d) ?? 0));
+    const expected = round2(value + bought - used);
+    const counted = entry?.leftover ?? null;
+    const diff = counted !== null && lastCounted !== null ? round2(expected - counted) : null;
+    const closing = counted ?? Math.max(0, expected);
+    days.push({ date: d, opening: value, bought, used, expected, counted, diff, closing });
+    if (counted !== null) lastCounted = d;
+    value = closing;
   }
-  value = Math.max(0, round2(value));
-  return { value: input.whole ? Math.round(value) : value, countedDate: counted.date, estimated };
+  return { days, closing: value, lastCounted, estimated: days.at(-1)?.counted == null };
 }
 
 /** Baris `daily_stock` (kolom 0005 + kolom lama). */
@@ -525,4 +524,41 @@ export function legacyStockColumns(
     return none;
   }
   return { bought_kg: e.boughtQty, bought_pieces: e.boughtUnits, leftover_pieces: e.leftover };
+}
+
+/**
+ * Buku stok satu item dari data mentah: pemakaian = rekap porsi × resep (item di resep) atau rata-rata pemakaian
+ * (item tanpa resep), ditambah food waste tercatat (catatan item + porsi kategori × resep).
+ */
+export function itemLedger(input: {
+  item: StockItem;
+  perPortion: Record<string, number>;
+  entries: ReadonlyMap<string, StockEntry>;
+  /** Porsi terjual per kategori per tanggal (tanggal tanpa rekap tidak ada). */
+  salesByDate: ReadonlyMap<string, Record<string, number>>;
+  closed: ReadonlySet<string>;
+  waste: WasteFact[];
+  conversion: number;
+  from: string;
+  end: string;
+  /** Rata-rata pemakaian/hari untuk item tanpa resep (null = tidak diketahui, stok tidak berkurang otomatis). */
+  usagePerDay?: number | null;
+}): Ledger {
+  const hasRecipe = Object.keys(input.perPortion).length > 0;
+  const wasteBy = wasteUnitsByDate(input.waste, input.item.id, input.perPortion);
+  return stockLedger({
+    from: input.from,
+    end: input.end,
+    entries: input.entries,
+    closed: input.closed,
+    conversion: input.conversion,
+    contentVaries: input.item.contentVaries,
+    whole: isWholeUnit(input.item.unit),
+    usedOn: (d) => {
+      if (!hasRecipe) return input.usagePerDay ?? null;
+      const sales = input.salesByDate.get(d);
+      return sales ? usedByRecap(sales, input.perPortion) : null;
+    },
+    wasteOn: (d) => wasteBy.get(d) ?? 0,
+  });
 }

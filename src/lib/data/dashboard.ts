@@ -1,5 +1,5 @@
 import "server-only";
-import { buildDashboard, type DashboardSnapshot } from "@/lib/dashboard";
+import { buildDashboard, type DashboardSnapshot, LEDGER_DAYS } from "@/lib/dashboard";
 import { getRecipes } from "@/lib/data/recipes";
 import { selectAll } from "@/lib/data/select-all";
 import { getSettings } from "@/lib/data/settings";
@@ -10,10 +10,9 @@ import { getLatestForecast } from "@/lib/forecast-client";
 import { entryFromRow, STOCK_ROW_COLUMNS, type StockRow } from "@/lib/inventory";
 import { getSupabase } from "@/lib/supabase-server";
 
-/** Hari penjualan yang dibaca untuk grafik (30) + statistik 7/14 hari, dihitung dari tanggal data terakhir. */
-const SALES_DAYS = 45;
-/** Hari stok yang dibaca: rata-rata isi per kemasan 14 hari + stok berjalan / rantai sisa 7 hari. */
-const STOCK_DAYS = 21;
+/** Hari penjualan, stok, dan waste yang dibaca: grafik 30 hari + buku stok 60 hari (D-42), dari tanggal data terakhir. */
+const SALES_DAYS = LEDGER_DAYS;
+const STOCK_DAYS = LEDGER_DAYS;
 
 const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
 

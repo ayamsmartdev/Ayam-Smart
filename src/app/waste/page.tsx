@@ -4,10 +4,12 @@ import { Panel } from "@/components/ui/panel";
 import { DATASET } from "@/lib/data/rekap";
 import { getRecipes } from "@/lib/data/recipes";
 import { getWasteOptions, getWasteRows, wasteWindow } from "@/lib/data/waste";
-import { addDays, formatDayMonth, todayWIB } from "@/lib/date";
-import { formatNumber, formatPercent } from "@/lib/format";
+import { addDays, formatDayMonth, formatDayShort, todayWIB } from "@/lib/date";
+import { formatNumber, formatPercent, formatQuantity } from "@/lib/format";
+import { perPortionFor, usedByRecap, wasteUnitsByDate } from "@/lib/inventory";
 import { getSupabase } from "@/lib/supabase-server";
-import { chickenWasteSummary } from "@/lib/waste";
+import { isWholeUnit } from "@/lib/units";
+import { type WasteChartDay, WasteChart } from "./waste-chart";
 import { WasteManager } from "./waste-manager";
 
 // Membaca database & dilindungi PIN → selalu dirender saat dibuka (D-19).
@@ -39,14 +41,24 @@ async function load(today: string) {
     salesP,
   ]);
   if (sales.error) throw sales.error;
-  const summary = chickenWasteSummary({
-    end: today,
-    days: CHART_DAYS,
-    waste: rows,
-    sales: (sales.data ?? []).map((s) => ({ date: s.sale_date as string, menuId: s.menu_id as string, qty: Number(s.qty) })),
-    chickenIds: options.bahan.filter((b) => b.isChicken).map((b) => b.id),
-    recipes,
-  });
+  // Per item bahan (semua satuan): catatan bahan + porsi kategori × resep, tingkat = terbuang ÷ (terpakai + terbuang).
+  const from7 = addDays(today, -6);
+  const facts7 = rows.filter((r) => r.date >= from7);
+  const salesBy = new Map<string, Record<string, number>>();
+  for (const r of sales.data ?? []) {
+    const d = r.sale_date as string;
+    (salesBy.get(d) ?? salesBy.set(d, {}).get(d)!)[r.menu_id as string] = Number(r.qty);
+  }
+  const items = options.bahan
+    .map((b) => {
+      const perPortion = perPortionFor(recipes, b.id);
+      const qty = [...wasteUnitsByDate(facts7, b.id, perPortion).values()].reduce((a, v) => a + v, 0);
+      const used = [...salesBy.values()].reduce((a, day) => a + usedByRecap(day, perPortion), 0);
+      return { id: b.id, name: b.name, unit: b.unit, qty, ratePct: used > 0 && qty > 0 ? (qty / (used + qty)) * 100 : null };
+    })
+    .filter((i) => i.qty > 0)
+    .sort((a, b) => (b.ratePct ?? -1) - (a.ratePct ?? -1) || b.qty - a.qty);
+  const summary = { records7: facts7.length, items };
   return { options, rows, summary, from };
 }
 
@@ -70,9 +82,20 @@ export default async function WastePage() {
     );
   }
   const { options, rows, summary, from } = data;
-  const peak = Math.max(1, ...summary.perDay.map((p) => p.pieces));
   const from7 = addDays(today, -6);
-  const notes7 = rows.filter((r) => r.date >= from7).length;
+  const q = (v: number, unit: string) =>
+    formatQuantity(isWholeUnit(unit) ? Math.round(v * 10) / 10 : Math.round(v), unit);
+  const chartDays: WasteChartDay[] = Array.from({ length: CHART_DAYS }, (_, i) => {
+    const date = addDays(today, i - CHART_DAYS + 1);
+    const dayRows = rows.filter((r) => r.date === date);
+    return {
+      date,
+      label: formatDayShort(date),
+      count: dayRows.length,
+      lines: dayRows.map((r) => `${r.itemName} ${formatQuantity(r.qty, r.unit)}`),
+      recent: date >= from7,
+    };
+  });
 
   return (
     <>
@@ -85,42 +108,36 @@ export default async function WastePage() {
             </p>
             <p className="mt-1 text-[17px] font-semibold leading-snug">
               <span className="text-[40px] font-extrabold tabular-nums text-sambal-700">
-                {formatNumber(summary.pieces7, 0, 1)}
+                {formatNumber(summary.records7)}
               </span>{" "}
-              potong ayam terbuang
+              catatan food waste
             </p>
-            <p className="mt-1 text-[14px] text-ink-soft">
-              {summary.ratePct7 === null
-                ? "Tingkat waste muncul setelah ada rekap porsi."
-                : `${formatPercent(summary.ratePct7)} dari ayam yang terpakai (${formatNumber(summary.used7)} potong terjual).`}{" "}
-              {formatNumber(notes7)} catatan dalam 7 hari.
-            </p>
-
-            <div className="mt-5" aria-label={`Ayam terbuang per hari, ${CHART_DAYS} hari terakhir`} role="img">
-              <div className="flex h-28 items-end gap-1">
-                {summary.perDay.map((p) => (
-                  <div key={p.date} className="flex h-full flex-1 flex-col justify-end" title={`${formatDayMonth(p.date)}: ${p.pieces} potong`}>
-                    <div
-                      className={
-                        p.pieces === 0
-                          ? "rounded-t-md bg-ink/[.06]"
-                          : p.date >= from7
-                            ? "rounded-t-md bg-sambal-500/80"
-                            : "rounded-t-md bg-sambal-500/30"
-                      }
-                      style={{ height: p.pieces > 0 ? `${Math.max(8, (p.pieces / peak) * 100)}%` : "4px" }}
-                    />
-                  </div>
+            {summary.items.length > 0 ? (
+              <ul className="mt-3 space-y-1.5">
+                {summary.items.slice(0, 3).map((i) => (
+                  <li key={i.id} className="flex items-baseline justify-between gap-3 text-[14px]">
+                    <span className="min-w-0 truncate">{i.name}</span>
+                    <span className="shrink-0 tabular-nums">
+                      <span className="font-semibold">{q(i.qty, i.unit)}</span>
+                      {i.ratePct !== null ? (
+                        <span className="ml-1.5 text-ink-soft">{formatPercent(i.ratePct)} terbuang</span>
+                      ) : null}
+                    </span>
+                  </li>
                 ))}
-              </div>
-              <div className="mt-1.5 flex justify-between text-[12px] text-ink-soft">
-                <span>{formatDayMonth(summary.perDay[0].date)}</span>
-                <span>Hari ini</span>
-              </div>
+              </ul>
+            ) : (
+              <p className="mt-1 text-[14px] text-ink-soft">Tidak ada yang terbuang dalam 7 hari.</p>
+            )}
+
+            <WasteChart days={chartDays} />
+            <div className="mt-1.5 flex justify-between text-[12px] text-ink-soft">
+              <span>{formatDayMonth(chartDays[0].date)}</span>
+              <span>Hari ini</span>
             </div>
             <p className="mt-3 text-[12px] leading-relaxed text-ink-soft">
-              Grafik {CHART_DAYS} hari; batang pucat = sebelum 7 hari terakhir. Ayam terbuang = catatan bahan ayam (potong) +
-              porsi menu × takaran ayam di resep.
+              Jumlah catatan per hari, {CHART_DAYS} hari; batang pucat = sebelum 7 hari terakhir. Pencet batang untuk melihat
+              isinya. Terbuang per bahan = catatan bahan + porsi menu × resep.
             </p>
           </Panel>
         </div>

@@ -9,13 +9,12 @@ import {
   conversionFor,
   type ItemNeed,
   itemNeeds,
+  itemLedger,
   latestLeftover,
   type RecipeLine,
-  runningStock,
   type StockEntry,
   type StockItem,
   stockDays,
-  stockDiffTotal,
   usedByRecap,
   perPortionFor,
   wasteUnitsByDate,
@@ -58,7 +57,7 @@ export type StoredForecast = {
 export type DashboardInput = {
   today: string;
   menus: { id: string; name: string }[];
-  /** Penjualan ±45 hari terakhir (hari tutup tidak ada barisnya). */
+  /** Penjualan ±60 hari terakhir (hari tutup tidak ada barisnya). */
   sales: { date: string; menuId: string; qty: number }[];
   closedDates: string[];
   forecast: StoredForecast;
@@ -66,9 +65,9 @@ export type DashboardInput = {
   ingredients: StockItem[];
   recipes: Record<string, { ingredientId: string; qty: number }[]>;
   bufferPct: number;
-  /** Catatan stok item ±21 hari terakhir. */
+  /** Catatan stok item ±60 hari terakhir (buku stok, D-42). */
   stock: { date: string; ingredientId: string; entry: StockEntry }[];
-  /** Catatan food waste ±21 hari terakhir (T-21). */
+  /** Catatan food waste ±60 hari terakhir (T-21). */
   waste: WasteFact[];
 };
 
@@ -93,18 +92,18 @@ export type LeftoverInfo = {
   unit: string;
   /** Stok tersedia (satuan stok). */
   qty: number;
-  /** Tanggal sisa terakhir yang dihitung. */
-  date: string;
+  /** Tanggal stok opname terakhir; null jika belum pernah dihitung. */
+  date: string | null;
   /** True jika angka = hitungan terakhir + belanja − pemakaian sesudahnya (perkiraan). */
   estimated: boolean;
 };
 
-/** Selisih stok 7 hari satu item dipantau yang ada di resep (D-29). */
+/** Selisih stok opname 7 hari satu item dipantau yang ada di resep (D-29, D-42). */
 export type StockCheck = {
   ingredientId: string;
   name: string;
   unit: string;
-  /** Σ selisih dikurangi waste tercatat: > 0 tidak tercatat, < 0 stok lebih dari hitungan. */
+  /** Σ selisih stok opname 7 hari (perkiraan sudah dikurangi waste): > 0 tidak tercatat, < 0 lebih dari perkiraan. */
   untracked: number;
   days: number;
   /** Terpakai menurut rekap pada hari-hari itu (pembanding besar kecilnya selisih). */
@@ -156,6 +155,8 @@ export type DashboardSnapshot = {
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 const round2 = (v: number) => Math.round(v * 100) / 100;
 const CHART_DAYS = 30;
+/** Rentang buku stok (D-42): stok opname terakhir dicari sampai 60 hari ke belakang; sebelum itu dianggap 0. */
+export const LEDGER_DAYS = 60;
 
 export function buildDashboard(input: DashboardInput): DashboardSnapshot {
   const { today, menus, forecast, bufferPct } = input;
@@ -236,6 +237,7 @@ export function buildDashboard(input: DashboardInput): DashboardSnapshot {
   const days14 = Array.from({ length: CONVERSION_WINDOW_DAYS }, (_, i) => addDays(end, -(CONVERSION_WINDOW_DAYS - 1) + i));
   const convFrom = addDays(today, -(CONVERSION_WINDOW_DAYS - 1));
 
+  const in7 = new Set(window7);
   const leftovers: LeftoverInfo[] = [];
   const stockCheck: StockCheck[] = [];
   const conversionByItem: Record<string, number> = {};
@@ -258,36 +260,41 @@ export function buildDashboard(input: DashboardInput): DashboardSnapshot {
     const usage = hasRecipe ? null : averageDailyUsage(stockDays({ ...common, dates: days14, usedByRecapOn: recap }));
     if (usage !== null) usageByItem[item.id] = usage;
 
-    // Hitungan sisa terbaru (sesudah tanggal data terakhir) dipakai apa adanya; selain itu stok berjalan s.d. tanggal itu.
+    // Buku stok otomatis (D-42) s.d. tanggal data terakhir, atau s.d. stok opname terbaru bila sesudahnya.
     const counted = latestLeftover(entries, today);
-    const now =
-      counted && (lastDataDate === null || counted.date >= lastDataDate)
-        ? { value: counted.value, countedDate: counted.date, estimated: false }
-        : runningStock({ ...common, end, usedOn: (d) => recap(d) ?? usage });
-    if (now) {
-      leftovers.push({
-        ingredientId: item.id,
-        name: item.name,
-        unit: item.unit,
-        qty: now.value,
-        date: now.countedDate,
-        estimated: now.estimated,
-      });
-      leftoverByItem[item.id] = now.value;
-    }
+    const ledgerEnd = counted && counted.date > end ? counted.date : end;
+    const ledger = itemLedger({
+      item,
+      perPortion,
+      entries,
+      salesByDate: byDateMenu,
+      closed,
+      waste: input.waste,
+      conversion: conv,
+      from: addDays(end, -(LEDGER_DAYS - 1)),
+      end: ledgerEnd,
+      usagePerDay: usage,
+    });
+    leftovers.push({
+      ingredientId: item.id,
+      name: item.name,
+      unit: item.unit,
+      qty: ledger.closing,
+      date: ledger.lastCounted,
+      estimated: ledger.estimated,
+    });
+    leftoverByItem[item.id] = ledger.closing;
 
+    // Selisih dari stok opname 7 hari terakhir (waste sudah ikut dikurangkan di perkiraan).
     if (hasRecipe) {
-      const total = stockDiffTotal(
-        stockDays({ ...common, dates: window7, usedByRecapOn: recap }),
-        wasteUnitsByDate(input.waste, item.id, perPortion),
-      );
-      if (total) {
+      const checks = ledger.days.filter((d) => in7.has(d.date) && d.diff !== null);
+      if (checks.length > 0) {
         stockCheck.push({
           ingredientId: item.id,
           name: item.name,
           unit: item.unit,
-          untracked: total.untracked,
-          days: total.days,
+          untracked: round2(sum(checks.map((d) => d.diff ?? 0))),
+          days: checks.length,
           used: sum(window7.map((d) => recap(d) ?? 0)),
         });
       }
@@ -318,7 +325,6 @@ export function buildDashboard(input: DashboardInput): DashboardSnapshot {
         });
 
   // ── Food waste 7 hari s.d. tanggal data terakhir, per item ──
-  const in7 = new Set(window7);
   const waste7 = input.waste.filter((w) => in7.has(w.date));
   const wasteItems: WasteByItem[] = [];
   for (const item of input.ingredients) {

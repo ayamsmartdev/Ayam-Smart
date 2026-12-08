@@ -1,8 +1,7 @@
 /**
- * Food waste (F7, T-21): validasi input dan hitungan ayam terbuang. Murni, dipakai server & form.
+ * Food waste (F7, T-21): validasi input. Murni, dipakai server & form.
  * Satu catatan = porsi kategori menu ATAU bahan (CHECK `num_nonnulls(menu_id, ingredient_id) = 1`).
  */
-import { addDays } from "@/lib/date";
 import { isWholeUnit } from "@/lib/units";
 
 export const WASTE_REASONS = ["tidak_laku", "rusak", "kedaluwarsa", "lainnya"] as const;
@@ -57,62 +56,3 @@ export function cleanWasteInput(
 }
 
 export type WasteFact = { date: string; menuId: string | null; ingredientId: string | null; qty: number };
-
-/**
- * Potong ayam terbuang per tanggal untuk satu bahan ayam:
- * catatan bahan itu (potong) + catatan porsi kategori × takaran bahan itu per porsi (resep).
- */
-export function chickenWasteByDate(
-  rows: WasteFact[],
-  ingredientId: string,
-  perPortionByMenu: Record<string, number>,
-): Map<string, number> {
-  const out = new Map<string, number>();
-  for (const w of rows) {
-    const pieces =
-      w.ingredientId === ingredientId ? w.qty : w.menuId ? w.qty * (perPortionByMenu[w.menuId] ?? 0) : 0;
-    if (pieces > 0) out.set(w.date, (out.get(w.date) ?? 0) + pieces);
-  }
-  return out;
-}
-
-export type ChickenWasteSummary = {
-  /** Potong ayam terbuang per hari, `days` hari s.d. `end` (urut lama → baru). */
-  perDay: { date: string; pieces: number }[];
-  pieces7: number;
-  /** Potong ayam terpakai menurut rekap 7 hari (Σ porsi × resep). */
-  used7: number;
-  /** Waste ÷ (terpakai + waste) × 100; null jika belum ada rekap. */
-  ratePct7: number | null;
-};
-
-/** Ringkasan ayam terbuang semua bahan ayam (potong). Tingkat waste = bagian ayam yang terbuang. */
-export function chickenWasteSummary(input: {
-  end: string;
-  days: number;
-  waste: WasteFact[];
-  sales: { date: string; menuId: string; qty: number }[];
-  chickenIds: string[];
-  recipes: Record<string, { ingredientId: string; qty: number }[]>;
-}): ChickenWasteSummary {
-  const dates = Array.from({ length: input.days }, (_, i) => addDays(input.end, i - input.days + 1));
-  const last7 = new Set(dates.slice(-7));
-  const wasteBy = new Map<string, number>();
-  let used7 = 0;
-  for (const id of input.chickenIds) {
-    const perPortion: Record<string, number> = {};
-    for (const [menuId, items] of Object.entries(input.recipes)) {
-      for (const it of items) if (it.ingredientId === id) perPortion[menuId] = it.qty;
-    }
-    for (const [d, p] of chickenWasteByDate(input.waste, id, perPortion)) wasteBy.set(d, (wasteBy.get(d) ?? 0) + p);
-    for (const s of input.sales) if (last7.has(s.date)) used7 += s.qty * (perPortion[s.menuId] ?? 0);
-  }
-  const perDay = dates.map((date) => ({ date, pieces: wasteBy.get(date) ?? 0 }));
-  const pieces7 = perDay.filter((p) => last7.has(p.date)).reduce((a, p) => a + p.pieces, 0);
-  return {
-    perDay,
-    pieces7,
-    used7,
-    ratePct7: used7 + pieces7 > 0 && used7 > 0 ? (pieces7 / (used7 + pieces7)) * 100 : null,
-  };
-}

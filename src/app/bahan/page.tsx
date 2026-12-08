@@ -5,11 +5,9 @@ import { LinkButton } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel } from "@/components/ui/panel";
 import { loadDashboardPage } from "@/lib/data/dashboard";
-import { DATASET, getRekap, parseRekapDate } from "@/lib/data/rekap";
-import { getStockDay, getStockItems } from "@/lib/data/stock";
-import { getWasteFacts } from "@/lib/data/waste";
+import { parseRekapDate } from "@/lib/data/rekap";
+import { getStockBook, getStockItems } from "@/lib/data/stock";
 import { formatDayLong, formatDayMonth, relativeDayLabel, todayWIB } from "@/lib/date";
-import { wasteUnitsByDate } from "@/lib/inventory";
 import { isPinVerified } from "@/lib/pin";
 import { NeedsView } from "./needs-view";
 import { StockSection } from "./stock-section";
@@ -20,15 +18,10 @@ export const dynamic = "force-dynamic";
 /** Data kartu stok (dataset aktif, D-37); null jika database tidak terjangkau. */
 async function loadStock(date: string) {
   try {
-    const [items, rekap, day, waste] = await Promise.all([
-      getStockItems(date),
-      getRekap(date),
-      getStockDay(date),
-      getWasteFacts(DATASET, date, date),
-    ]);
-    const wasteByItem = Object.fromEntries(
-      items.map((i) => [i.id, wasteUnitsByDate(waste, i.id, i.perPortion).get(date) ?? 0]),
-    );
+    // Item & buku stok dibaca bersamaan; buku stok menunggu daftar item hanya untuk menghitung.
+    const itemsP = getStockItems(date);
+    itemsP.catch(() => {});
+    const [items, book] = await Promise.all([itemsP, getStockBook(date, itemsP)]);
     // Kolom khusus server tidak dikirim ke komponen browser.
     const cardItems = items.map((i) => ({
       id: i.id,
@@ -42,7 +35,7 @@ async function loadStock(date: string) {
       perPortion: i.perPortion,
       conversion: i.conversion,
     }));
-    return { items: cardItems, rekap, day, wasteByItem };
+    return { items: cardItems, book };
   } catch {
     return null;
   }
@@ -90,7 +83,7 @@ export default async function BahanPage({ searchParams }: PageProps<"/bahan">) {
                     ? `${formatDayMonth(s.needs.weekRange[0])}–${formatDayMonth(s.needs.weekRange[1])}`
                     : "7 hari ke depan"
                 }
-                stock={s.leftovers.map((l) => ({ ...l, dateLabel: formatDayMonth(l.date) }))}
+                stock={s.leftovers}
               />
               <ForecastNotice s={s} />
             </div>
@@ -146,18 +139,15 @@ export default async function BahanPage({ searchParams }: PageProps<"/bahan">) {
             items={stock.items}
             date={stockDate}
             today={today}
-            entries={stock.day.entries}
-            previousLeftover={stock.day.previousLeftover}
-            qtyByMenu={stock.rekap.qtyByMenu}
-            closed={stock.rekap.closed}
-            stockSavedAt={stock.day.savedAt}
-            wasteByItem={stock.wasteByItem}
-            estimates={
-              stockDate === today
-                ? Object.fromEntries(
-                    s.leftovers.map((l) => [l.ingredientId, { qty: l.qty, dateLabel: formatDayMonth(l.date), estimated: l.estimated }]),
-                  )
-                : undefined
+            entries={stock.book.entries}
+            book={stock.book.items}
+            qtyByMenu={stock.book.qtyByMenu}
+            closed={stock.book.closed}
+            stockSavedAt={stock.book.savedAt}
+            suggestions={
+              stockDate === today && s.focusDate !== null
+                ? Object.fromEntries(s.needs.focus.map((n) => [n.item.id, n.buyQty]))
+                : null
             }
           />
         )}

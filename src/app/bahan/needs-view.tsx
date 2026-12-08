@@ -13,7 +13,7 @@ const sameMeasure = (buyUnit: string, unit: string) =>
   (buyUnit === "kg" && unit === "gram") || (buyUnit === "liter" && unit === "ml");
 
 type Range = "fokus" | "minggu";
-type Stock = { ingredientId: string; qty: number; dateLabel: string; estimated: boolean };
+type Stock = { ingredientId: string; qty: number; estimated: boolean };
 
 function NeedRows({ needs, stock }: { needs: ItemNeed[]; stock: Stock[] }) {
   return (

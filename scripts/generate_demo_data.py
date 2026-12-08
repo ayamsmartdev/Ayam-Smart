@@ -8,6 +8,8 @@ Hasilnya file SQL untuk Supabase → SQL Editor. Seed tetap → hasil selalu sam
 Pemakaian (Windows):
     py -3.12 scripts/generate_demo_data.py                     # 120 hari s.d. kemarin (WIB)
     py -3.12 scripts/generate_demo_data.py --end 2026-11-03    # s.d. tanggal tertentu
+    py -3.12 scripts/generate_demo_data.py --end 2026-12-08 --days 121 --append-from 2026-12-08
+        # tambah 1 hari (8 Des) tanpa menghapus hari lama; hari lama identik dengan pembuatan --days 120 s.d. 7 Des
 File keluaran: scripts/out/demo_data.sql (diabaikan Git; buat ulang kapan saja).
 
 Kalibrasi ulang (T-33): ubah angka di PARAMS setelah rekap asli terkumpul, lalu jalankan lagi.
@@ -209,8 +211,30 @@ def _q(text: str) -> str:
     return "'" + text.replace("'", "''") + "'"
 
 
-def render_sql(data: DemoData, params: dict | None = None) -> str:
-    """SQL idempoten: hapus dataset 'demo' lama, isi ulang. Tidak menyentuh data 'live'."""
+def only_from(data: DemoData, start: date) -> DemoData:
+    """Salinan data mulai tanggal `start` (untuk menambah hari baru tanpa menghapus yang lama)."""
+    return DemoData(
+        start=max(start, data.start),
+        end=data.end,
+        sales=[r for r in data.sales if r[0] >= start],
+        stock=[r for r in data.stock if r[0] >= start],
+        closed=[d for d in data.closed if d >= start],
+        waste=[w for w in data.waste if w[0] >= start],
+    )
+
+
+def render_sql(
+    data: DemoData, params: dict | None = None, append_from: date | None = None
+) -> str:
+    """SQL idempoten untuk dataset 'demo' saja (tidak menyentuh data 'live').
+
+    Tanpa `append_from`: hapus seluruh dataset 'demo' lalu isi ulang.
+    Dengan `append_from`: hanya tanggal `append_from` s.d. `data.end` yang diganti (penjualan, stok ayam,
+    hari tutup, food waste); tanggal lain, stok item lain, dan setelan tidak disentuh.
+    """
+    if append_from is not None:
+        data = only_from(data, append_from)
+    rng = f"{_q(data.start.isoformat())} and {_q(data.end.isoformat())}"
     cats = all_categories(params)
     cat_list = ", ".join(_q(c.lower()) for c in cats)
     sales_values = ",\n".join(
@@ -244,10 +268,23 @@ def render_sql(data: DemoData, params: dict | None = None) -> str:
         "  end if;",
         "end $$;",
         "",
-        "delete from public.daily_sales   where dataset = 'demo';",
-        "delete from public.daily_stock   where dataset = 'demo';",
-        "delete from public.daily_context where dataset = 'demo';",
-        "delete from public.food_waste    where dataset = 'demo';",
+        *(
+            [
+                "delete from public.daily_sales   where dataset = 'demo';",
+                "delete from public.daily_stock   where dataset = 'demo';",
+                "delete from public.daily_context where dataset = 'demo';",
+                "delete from public.food_waste    where dataset = 'demo';",
+            ]
+            if append_from is None
+            else [
+                f"-- Mode tambah: hanya {append_from} s.d. {data.end} yang diganti; tanggal lain tidak disentuh.",
+                f"delete from public.daily_sales   where dataset = 'demo' and sale_date  between {rng};",
+                f"delete from public.daily_stock   where dataset = 'demo' and stock_date between {rng}",
+                f"  and ingredient_id in (select id from public.ingredients where lower(trim(name)) = {_q(STOCK_INGREDIENT.lower())});",
+                f"delete from public.daily_context where dataset = 'demo' and ctx_date   between {rng} and tag = 'tutup';",
+                f"delete from public.food_waste    where dataset = 'demo' and waste_date between {rng};",
+            ]
+        ),
         "",
         "insert into public.daily_sales (dataset, sale_date, menu_id, qty)",
         "select 'demo', v.d::date, m.id, v.q",
@@ -352,6 +389,13 @@ def main(argv: list[str] | None = None) -> int:
         help="Tanggal terakhir (YYYY-MM-DD). Bawaan: kemarin WIB",
     )
     ap.add_argument("--days", type=int, default=120)
+    ap.add_argument(
+        "--append-from",
+        type=date.fromisoformat,
+        default=None,
+        help="Hanya ganti tanggal ≥ ini (YYYY-MM-DD) tanpa menghapus hari sebelumnya. "
+        "Pakai --end dan --days yang sama dengan pembuatan awal (+ jumlah hari baru) agar angka lama identik.",
+    )
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument(
         "--out",
@@ -365,7 +409,11 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--days harus 7–400.")
     data = simulate(end, args.days, args.seed)
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(render_sql(data), encoding="utf-8")
+    if args.append_from is not None and not data.start <= args.append_from <= end:
+        ap.error("--append-from harus di dalam rentang --end/--days.")
+    args.out.write_text(
+        render_sql(data, append_from=args.append_from), encoding="utf-8"
+    )
 
     s = summary(data)
     print(f"Tersimpan: {args.out}", file=sys.stderr)

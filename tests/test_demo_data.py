@@ -152,3 +152,20 @@ def test_sql_mengisi_kolom_stok_umum_dan_tanpa_catatan_simulasi(data):
     # Dibatalkan dengan pesan jelas jika migrasi 0005 belum dijalankan.
     assert "0005_stok_umum.sql" in sql
     assert "'simulasi'" not in sql
+
+
+def test_mode_tambah_hanya_mengganti_tanggal_baru():
+    from datetime import date as _date
+
+    full = simulate(_date(2026, 12, 8), 121, 42)
+    sql = render_sql(full, append_from=_date(2026, 12, 8))
+    # Tidak menghapus seluruh dataset; hanya tanggal ≥ 8 Des dan stok ayam saja.
+    assert "delete from public.daily_sales   where dataset = 'demo';" not in sql
+    assert "sale_date  between '2026-12-08' and '2026-12-08'" in sql
+    assert "tag = 'tutup'" in sql
+    assert "'2026-12-07'" not in sql
+    assert "('2026-12-08', 'Geprek bakar'" in sql
+    # Hari lama identik dengan pembuatan awal (--days 120 s.d. 7 Des).
+    old = simulate(_date(2026, 12, 7), 120, 42)
+    assert [r for r in full.sales if r[0] <= _date(2026, 12, 7)] == old.sales
+    assert [r for r in full.stock if r[0] <= _date(2026, 12, 7)] == old.stock

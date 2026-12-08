@@ -152,6 +152,8 @@ export type DashboardSnapshot = {
   bufferPct: number;
   /** Kesiapan data (D-44): jumlah hari rekap (hari buka) dan apakah prediksi masih memakai perkiraan pemilik. */
   readiness: { days: number; withEstimate: boolean };
+  /** Perkiraan error gabungan semua kategori (%) untuk tanda kepercayaan; null jika belum diuji. */
+  accuracyPct: number | null;
 };
 
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
@@ -391,6 +393,7 @@ export function buildDashboard(input: DashboardInput): DashboardSnapshot {
       days: totalByDate.size,
       withEstimate: categories.some((c) => c.model === "awal" || c.model === "campuran"),
     },
+    accuracyPct: combinedErrorPct(categories),
   };
 }
 
@@ -474,4 +477,53 @@ export function rankNeeds(needs: ItemNeed[], leftovers: LeftoverInfo[], days = 1
         a.cover - b.cover ||
         a.item.name.localeCompare(b.item.name, "id"),
     );
+}
+
+/** Tingkat akurasi dari error rata-rata (WAPE %). Batas dipilih untuk penjualan harian warung, bukan standar baku. */
+export type AccuracyLevel = "akurat" | "cukup" | "kurang";
+export const ACCURACY_LIMITS = { akurat: 15, cukup: 30 } as const;
+export const ACCURACY_LABEL: Record<AccuracyLevel, string> = {
+  akurat: "Akurat",
+  cukup: "Cukup akurat",
+  kurang: "Kurang akurat",
+};
+
+/** Batas meleset dalam porsi/hari untuk kategori kecil (2 porsi/hari: meleset 1 porsi = 50%, tapi tetap terpakai). */
+export const ACCURACY_PORSI_LIMITS = { akurat: 1, cukup: 3 } as const;
+
+const RANK: Record<AccuracyLevel, number> = { akurat: 0, cukup: 1, kurang: 2 };
+
+/**
+ * Tingkat akurasi. Dengan `porsiPerDay` (meleset rata-rata dalam porsi/hari) dipakai yang lebih baik dari ukuran %
+ * dan ukuran porsi, supaya kategori kecil tidak terlihat "kurang akurat" hanya karena persennya besar.
+ * `byPorsi` = tingkat ditentukan ukuran porsi (tampilkan porsi, bukan %).
+ */
+export function accuracyOf(
+  pct: number | null,
+  porsiPerDay?: number | null,
+): { level: AccuracyLevel; byPorsi: boolean } | null {
+  if (pct === null || !Number.isFinite(pct)) return null;
+  const byPct: AccuracyLevel = pct <= ACCURACY_LIMITS.akurat ? "akurat" : pct <= ACCURACY_LIMITS.cukup ? "cukup" : "kurang";
+  if (porsiPerDay == null || !Number.isFinite(porsiPerDay)) return { level: byPct, byPorsi: false };
+  const byAbs: AccuracyLevel =
+    porsiPerDay <= ACCURACY_PORSI_LIMITS.akurat ? "akurat" : porsiPerDay <= ACCURACY_PORSI_LIMITS.cukup ? "cukup" : "kurang";
+  return RANK[byAbs] < RANK[byPct] ? { level: byAbs, byPorsi: true } : { level: byPct, byPorsi: false };
+}
+
+export function accuracyLevel(pct: number | null): AccuracyLevel | null {
+  return accuracyOf(pct)?.level ?? null;
+}
+
+/**
+ * Perkiraan error gabungan semua kategori (%): meleset per kategori dalam porsi (WAPE × porsi 7 hari) digabung
+ * akar jumlah kuadrat, dibagi total porsi. Anggapan: naik-turun antar kategori tidak selalu bersamaan, sehingga
+ * meleset sebagian saling menutup (kategori kecil yang persentasenya besar hanya menyumbang sedikit porsi).
+ * Null jika belum ada kategori yang diuji. Dicek ulang dengan prediksi vs penjualan nyata setelah dipakai beberapa minggu.
+ */
+export function combinedErrorPct(categories: Pick<CategoryView, "errorPct" | "last7">[]): number | null {
+  const tested = categories.filter((c) => c.errorPct !== null && c.last7 > 0);
+  const total = sum(tested.map((c) => c.last7));
+  if (tested.length === 0 || total <= 0) return null;
+  const spread = Math.sqrt(sum(tested.map((c) => (((c.errorPct ?? 0) / 100) * c.last7) ** 2)));
+  return (spread / total) * 100;
 }

@@ -210,7 +210,7 @@ export function RekapForm({
           ))}
         </ul>
         <p className="mt-2 px-1 text-[13px] text-ink-soft">
-          Setelah disimpan, prediksi dihitung ulang otomatis. Status dan Hitung ulang ada di halaman Prediksi.
+          Prediksi dihitung ulang otomatis setelah disimpan.
         </p>
       </section>
 

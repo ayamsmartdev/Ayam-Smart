@@ -35,11 +35,17 @@ function NeedRows({ needs, stock }: { needs: RankedNeed[]; stock: LeftoverInfo[]
                     Menipis
                   </Badge>
                 ) : null}
-                {n.basis === "pemakaian" ? "Rata-rata pakai" : "Butuh"} {formatQuantity(n.recommended, unit)}
+                {/* Tiap potongan tidak dipenggal di tengah angka-satuan saat layar sempit. */}
+                <span className="whitespace-nowrap">
+                  {n.basis === "pemakaian" ? "Rata-rata pakai" : "Butuh"} {formatQuantity(n.recommended, unit)}
+                </span>
                 {st ? (
                   <>
-                    {" · "}stok {st.estimated ? "±" : ""}
-                    {formatQuantity(isWholeUnit(unit) ? Math.round(st.qty) : Math.round(st.qty * 100) / 100, unit)}
+                    {" · "}
+                    <span className="whitespace-nowrap">
+                      stok {st.estimated ? "±" : ""}
+                      {formatQuantity(isWholeUnit(unit) ? Math.round(st.qty) : Math.round(st.qty * 100) / 100, unit)}
+                    </span>
                   </>
                 ) : null}
               </>
@@ -87,9 +93,11 @@ export function NeedsView({
   const [range, setRange] = useState<Range>("fokus");
   // Urutan: perlu dibeli & paling cepat habis dulu, stok cukup di akhir (D-43).
   const needs = range === "fokus" ? rankNeeds(focus, stock, 1) : rankNeeds(week, stock, 7);
+  const toBuy = needs.filter((n) => n.buyQty > 0);
+  const enough = needs.filter((n) => n.buyQty === 0);
   const groups = [
-    { title: "Bahan baku", rows: needs.filter((n) => n.item.kind === "bahan") },
-    { title: "Perlengkapan", rows: needs.filter((n) => n.item.kind === "perlengkapan") },
+    { title: "Bahan baku", rows: toBuy.filter((n) => n.item.kind === "bahan") },
+    { title: "Perlengkapan", rows: toBuy.filter((n) => n.item.kind === "perlengkapan") },
   ].filter((g) => g.rows.length > 0);
 
   return (
@@ -104,19 +112,31 @@ export function NeedsView({
         ]}
       />
       <p className="px-1 text-[15px] font-semibold">{range === "fokus" ? focusLabel : `Total ${weekLabel}`}</p>
-      {groups.map((g, i) => (
-        <GroupedList
-          key={g.title}
-          title={g.title}
-          footer={
-            i === groups.length - 1
-              ? `Prediksi porsi × resep + cadangan ${bufferPct}%, dikurangi stok tersedia, dibulatkan ke satuan beli.`
-              : undefined
-          }
-        >
+      {groups.length === 0 ? (
+        <p className="px-1 text-[15px] text-daun-600">Stok semua item masih cukup, tidak perlu belanja.</p>
+      ) : null}
+      {groups.map((g) => (
+        <GroupedList key={g.title} title={g.title}>
           <NeedRows needs={g.rows} stock={stock} />
         </GroupedList>
       ))}
+      {enough.length > 0 ? (
+        // Item yang stoknya cukup dilipat supaya daftar fokus ke yang perlu dibeli (paket C).
+        <details className="group glass rounded-panel">
+          <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-[14px] font-semibold text-brand-700">
+            Stok cukup ({enough.length} item)
+            <span aria-hidden="true" className="transition-transform group-open:rotate-45">
+              +
+            </span>
+          </summary>
+          <ul className="divide-y divide-line/70 border-t border-line/70">
+            <NeedRows needs={enough} stock={stock} />
+          </ul>
+        </details>
+      ) : null}
+      <p className="px-1 text-[13px] text-ink-soft">
+        Prediksi porsi × resep + cadangan {bufferPct}%, dikurangi stok, dibulatkan ke satuan beli.
+      </p>
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { SalesChartLazy } from "@/components/charts/sales-chart-lazy";
+import { AccuracyBadge } from "@/components/dashboard/accuracy-badge";
 import { AdvicePanel } from "@/components/dashboard/advice-panel";
 import { ItemAvatar } from "@/components/dashboard/item-avatar";
 import { ReadinessCard } from "@/components/dashboard/readiness-card";
@@ -126,9 +127,12 @@ export default async function BerandaPage() {
                   ) : (
                     <p className="mt-3 text-[19px] font-semibold">Stok cukup, tidak perlu belanja.</p>
                   )}
-                  <p className="mt-3 text-[14px] text-ink-soft">
-                    Perkiraan terjual {formatNumber(Math.round(focusTotal ?? 0))} porsi · cadangan {s.bufferPct}%
-                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+                    <p className="text-[14px] text-ink-soft">
+                      Perkiraan terjual {formatNumber(Math.round(focusTotal ?? 0))} porsi
+                    </p>
+                    <AccuracyBadge pct={s.accuracyPct} />
+                  </div>
                 </>
               ) : (
                 <>
@@ -230,14 +234,9 @@ export default async function BerandaPage() {
                   </div>
                 ))}
               </dl>
-              {notable.length > 0 ? (
-                <p className="mt-2 px-1 text-[13px] leading-relaxed text-ink-soft">
-                  Dari stok opname: kurang = tidak ada di rekap maupun food waste, lebih = di atas perkiraan.
-                </p>
-              ) : null}
             </section>
 
-            <GroupedList title="Kategori terlaris, 7 hari" footer="Dari rekap harian warung.">
+            <GroupedList title="Kategori terlaris, 7 hari">
               {ranked.map(({ id, name, last7 }) => (
                 <ListRow
                   key={id}

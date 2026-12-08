@@ -58,6 +58,8 @@ const fmt = (n: number) => n.toLocaleString("id-ID", { maximumFractionDigits: 2 
 /** "1 pack = 15 sachet" / "1 kg ≈ 9 potong". */
 export function packLabel(i: Pick<Ingredient, "unit" | "purchaseUnit" | "unitsPerPurchase" | "contentVaries">): string | null {
   if (!i.purchaseUnit || i.unitsPerPurchase === null) return null;
+  // kg ↔ gram dan liter ↔ ml sudah jelas, tidak perlu ditulis.
+  if ((i.purchaseUnit === "kg" && i.unit === "gram") || (i.purchaseUnit === "liter" && i.unit === "ml")) return null;
   return `1 ${i.purchaseUnit} ${i.contentVaries ? "≈" : "="} ${fmt(i.unitsPerPurchase)} ${i.unit}`;
 }
 
@@ -308,7 +310,8 @@ export function IngredientManager({ ingredients }: { ingredients: Ingredient[] }
                 <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[13px] text-ink-soft">
                   {item.kind === "perlengkapan" ? "Perlengkapan" : "Bahan"} · per {item.unit}
                   {packLabel(item) ? <Badge tone="kriuk">{packLabel(item)}</Badge> : null}
-                  {item.trackStock ? <Badge tone="daun">Dipantau</Badge> : null}
+                  {/* Sejak D-43 semua item dipantau secara bawaan; yang ditandai hanya pengecualiannya. */}
+                  {!item.trackStock ? <Badge tone="neutral">Tidak dipantau</Badge> : null}
                   {!item.isActive ? <Badge>Nonaktif</Badge> : null}
                 </span>
               </span>

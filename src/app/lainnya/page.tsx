@@ -14,7 +14,7 @@ export default function LainnyaPage() {
             href="/bahan"
             leading={<span className={iconBox}><BasketIcon className="size-5" /></span>}
             title="Bahan yang perlu disiapkan"
-            subtitle="Rekomendasi beli 7 hari dan catat stok ayam"
+            subtitle="Rekomendasi beli dan catat stok"
           />
           <ListRow
             href="/pengaturan"

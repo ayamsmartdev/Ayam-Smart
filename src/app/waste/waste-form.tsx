@@ -109,7 +109,7 @@ export function WasteForm({
         </select>
         {kind === "menu" ? (
           <span className="mt-1 block text-[13px] text-ink-soft">
-            Porsi yang sudah dibuat tapi terbuang. Ayamnya ikut dihitung lewat resep.
+            Porsi yang sudah dibuat tapi terbuang. Bahannya ikut dihitung lewat resep.
           </span>
         ) : null}
       </label>

@@ -56,7 +56,7 @@ export default function ImportPage() {
           <UploadIcon className="size-8 text-brand-500" />
           <p className="text-[16px] font-semibold">Unggah file CSV</p>
           <p className="max-w-xs text-[14px] text-ink-soft">
-            Tersedia setelah database tersambung. Template sudah bisa diunduh dan diisi dari sekarang.
+            Fitur unggah sedang disiapkan. Template sudah bisa diunduh dan diisi dari sekarang.
           </p>
         </div>
       </div>

@@ -161,8 +161,7 @@ export default async function WastePage({ searchParams }: PageProps<"/waste">) {
               <span>Hari ini</span>
             </div>
             <p className="mt-3 text-[12px] leading-relaxed text-ink-soft">
-              Jumlah catatan per hari, {CHART_DAYS} hari; batang pucat = sebelum 7 hari terakhir. Pencet batang untuk melihat
-              isinya. Terbuang per bahan = catatan bahan + porsi menu × resep.
+              Catatan per hari, {CHART_DAYS} hari. Pencet batang untuk melihat isinya.
             </p>
           </Panel>
         </div>

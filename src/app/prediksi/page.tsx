@@ -32,10 +32,11 @@ export default async function PrediksiPage() {
       name: "Semua kategori",
       points: s.totalPoints.filter((p) => visible(p.date)).map((p) => ({ ...p, lower: null, upper: null })),
       modelText: "Jumlah prediksi semua kategori",
-      errorPct: null,
+      errorPct: s.accuracyPct,
       baselineErrorPct: null,
       factors: [],
       dataDays: Math.max(0, ...s.categories.map((c) => c.dataDays)),
+      avgDaily: s.categories.reduce((a, c) => a + c.last7, 0) / 7,
       warnings: [],
     },
     ...s.categories.map((c) => {
@@ -54,6 +55,7 @@ export default async function PrediksiPage() {
           perMonth: f.key === "tren",
         })),
         dataDays: c.dataDays,
+        avgDaily: c.last7 / 7,
         warnings: c.warnings,
         hasFactors: c.factors.length > 0,
       };
